@@ -181,7 +181,12 @@ franchiseScreen = {
     'removeowner [team]': 'Remove a team\'s owner (mod)',
     'setcash [team or all] [millions]': 'Set a team\'s cash, e.g. setcash CHI 150 (mod)',
     'addcash [team] [millions] [reason]': 'Give or take money, e.g. addcash CHI -5 fine (mod)',
-    'paysalaries': 'Charge every team its payroll for this season, once per season (mod)'
+    'paysalaries': 'Charge payroll for this season, plus luxury tax, salary floor and revenue sharing (mod)',
+    'arena [team]': 'Arena upgrades, capacity, ticket price, expected crowd and income per home game',
+    'ticketprice [dollars]': 'Set your ticket price (owner). Higher prices mean smaller crowds. `normal` resets it',
+    'renovate [buy]': 'See arena upgrades, or buy the next one with your team\'s cash (owner)',
+    'collect': 'Pay teams their income for games played since last time. Runs by itself on -load (mod)',
+    'revenuescale [number]': 'Multiply all team income, 1 = normal (mod)'
 }
 
 modScreen = {

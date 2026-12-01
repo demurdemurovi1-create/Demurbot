@@ -17,9 +17,11 @@ import discord
 import shared_info
 import basics
 import pull_info
+import franchise_econ as econ
 
 serversList = shared_info.serversList
 
+REVENUE_SHARE = 0.10      # above-average earners send 10% of the excess
 LEDGER_KEEP = 50          # entries kept per team
 PHASE_RESIGN = 7          # BBGM phases: 7 = re-sign players, 8 = free agency
 
@@ -306,32 +308,265 @@ async def paysalaries(embed, text, ci, export):
         embed.add_field(name='Already paid', value=f"Salaries for {season} were already charged. "
                                                    f"Use `-paysalaries force` to charge them again.")
         return embed
-    lines = []
-    broke = []
+    teams = []
     for t in export['teams']:
         if t.get('disabled', False):
             continue
         acct = account(ci['serverId'], t['tid'])
-        if not has_cash(acct):
-            continue
-        owed = committed_payroll(export, t['tid'], season)
-        record(acct, season, -owed, f"{season} salaries")
-        lines.append(f"**{t['abbrev']}** paid {money(owed)} → {money(acct['cash'])} left")
-        if acct['cash'] < 0:
-            broke.append(t['abbrev'])
-    if not lines:
+        if has_cash(acct):
+            teams.append((t, acct, committed_payroll(export, t['tid'], season)))
+    if not teams:
         embed.add_field(name='Nobody to pay', value='No team has cash set up yet. Use `-setcash` first.')
         return embed
+
+    line = econ.tax_line(export)
+    rate = econ.tax_rate(export)
+    floor = econ.salary_floor(export)
+    notes = {t['tid']: [] for t, _, _ in teams}
+
+    # salaries + salary floor + luxury tax
+    tax_pool = 0
+    for t, acct, owed in teams:
+        record(acct, season, -owed, f"{season} salaries")
+        if owed < floor:
+            short = floor - owed
+            record(acct, season, -short, f"{season} salary floor (payroll under {money(floor)})")
+            notes[t['tid']].append(f"floor {money(short)}")
+        if owed > line:
+            tax = rate * (owed - line)
+            tax_pool += tax
+            record(acct, season, -tax, f"{season} luxury tax ({money(owed - line)} over x{rate})")
+            notes[t['tid']].append(f"tax {money(tax)}")
+    under = [(t, acct) for t, acct, owed in teams if owed <= line]
+    if tax_pool and under:
+        share = tax_pool / len(under)
+        for t, acct in under:
+            record(acct, season, share, f"{season} luxury tax share")
+            notes[t['tid']].append(f"tax share +{money(share)}")
+
+    # revenue sharing: last season's above-average earners send 10% of the excess to below-average teams
+    prev = str(season - 1)
+    revs = [(t, acct, acct.get('revenue', {}).get(prev)) for t, acct, _ in teams]
+    revs = [r for r in revs if isinstance(r[2], (int, float))]
+    if len(revs) >= 2:
+        avg = sum(r[2] for r in revs) / len(revs)
+        pool = 0
+        for t, acct, r in revs:
+            if r > avg:
+                give = (r - avg) * REVENUE_SHARE
+                pool += give
+                record(acct, season, -give, f"{season} revenue sharing (paid)")
+                notes[t['tid']].append(f"rev share {money(-give)}")
+        poor = [(t, acct) for t, acct, r in revs if r < avg]
+        if pool and poor:
+            for t, acct in poor:
+                record(acct, season, pool / len(poor), f"{season} revenue sharing (received)")
+                notes[t['tid']].append(f"rev share +{money(pool / len(poor))}")
+
+    lines = []
+    broke = []
+    for t, acct, owed in teams:
+        extra = f" ({', '.join(notes[t['tid']])})" if notes[t['tid']] else ''
+        lines.append(f"**{t['abbrev']}** salaries {money(owed)}{extra} → {money(acct['cash'])}")
+        if acct['cash'] < 0:
+            broke.append(t['abbrev'])
     if season not in fr['paid']:
         fr['paid'].append(season)
     await basics.save_db(serversList)
     embed.title = f"{season} salaries paid"
-    for i in range(0, len(lines), 15):
-        embed.add_field(name='​', value='\n'.join(lines[i:i + 15]), inline=False)
+    embed.description = (f"Tax line {money(line)} (x{rate}) · salary floor {money(floor)}"
+                         + (f" · {money(tax_pool)} in luxury tax shared by {len(under)} teams" if tax_pool else ''))
+    for i in range(0, len(lines), 12):
+        embed.add_field(name='​', value='\n'.join(lines[i:i + 12]), inline=False)
     if broke:
         embed.add_field(name='In debt', value=', '.join(broke) +
                         ' — these teams can\'t add salary (re-signings, free agents, options) until they\'re back in the black.',
                         inline=False)
+    return embed
+
+
+# ------------------------------------------------------------------ income
+def collect_all(serverId, export):
+    """Pay every team with cash for the games played since the last collection.
+    Returns a list of summary lines (empty if there were no new games)."""
+    fr = _franchise(serverId)
+    season = export['gameAttributes']['season']
+    lines = []
+    for t in export['teams']:
+        if t.get('disabled', False):
+            continue
+        acct = account(serverId, t['tid'])
+        if not has_cash(acct):
+            continue
+        out, info = econ.collect_team(export, fr, t, acct)
+        total = sum(out.values())
+        if total <= 0:
+            continue
+        parts = [f"{econ.LABELS[k]} {money(v)}" for k, v in out.items() if v > 0]
+        games_txt = []
+        if info['home']:
+            games_txt.append(f"{info['home']} home games, ~{info['attendance']:,} fans")
+        if info['phome']:
+            games_txt.append(f"{info['phome']} playoff home games")
+        reason = f"income ({'; '.join(games_txt) or str(info['gp']) + ' games'}): " + ', '.join(parts)
+        record(acct, season, total, reason)
+        rev = acct.setdefault('revenue', {})
+        rev[str(season)] = round(rev.get(str(season), 0) + total, 2)
+        lines.append(f"**{t['abbrev']}** +{money(total)} → {money(acct['cash'])}")
+    return lines
+
+
+async def auto_collect(message):
+    """Called after a new export is loaded: pays out income for new games."""
+    sid = str(message.guild.id)
+    if not enabled(sid) or sid not in shared_info.serverExports:
+        return
+    lines = collect_all(sid, shared_info.serverExports[sid])
+    if not lines:
+        return
+    await basics.save_db(serversList)
+    embed = discord.Embed(title='Team income collected', description='Income from games played since the last update.')
+    for i in range(0, len(lines), 15):
+        embed.add_field(name='​', value='\n'.join(lines[i:i + 15]), inline=False)
+    await message.channel.send(embed=embed)
+
+
+async def collect(embed, text, ci, export):
+    lines = collect_all(ci['serverId'], export)
+    embed.title = 'Team income collected'
+    if not lines:
+        embed.add_field(name='Nothing new', value='No games have been played since the last collection '
+                                                  '(or no team has cash set up). This also runs by itself when a new export is loaded.')
+        return embed
+    await basics.save_db(serversList)
+    for i in range(0, len(lines), 15):
+        embed.add_field(name='​', value='\n'.join(lines[i:i + 15]), inline=False)
+    return embed
+
+
+def _can_manage(ci, export, text):
+    """Owners manage their own team. Anyone may name a team first (`-renovate CHI buy`),
+    but only that team's owner or a mod is allowed. Returns (team, remaining args) or (None, error)."""
+    args = text[1:]
+    if args and _team_by_abbrev(export, args[0]) is not None:
+        named = _team_by_abbrev(export, args[0])
+        acct = account(ci['serverId'], named['tid'])
+        if ci['isMod'] or (acct and acct.get('owner') == ci['userId']):
+            return named, args[1:]
+        return None, 'Only that team\'s owner or a mod can do that.'
+    for k, a in _franchise(ci['serverId'])['teams'].items():
+        if a.get('owner') == ci['userId']:
+            return _team_by_tid(export, int(k)), args
+    return None, 'Only team owners can do this. Mods can name a team first, e.g. `CHI`.'
+
+
+async def arena(embed, text, ci, export):
+    team = _team_by_abbrev(export, text[1]) if len(text) > 1 else _users_team(ci['serverId'], export, ci['userId'])
+    if team is None:
+        embed.add_field(name='Which team?', value='Use `-arena [team abbreviation]`.')
+        return embed
+    acct = account(ci['serverId'], team['tid'], create=True)
+    fr = _franchise(ci['serverId'])
+    season = export['gameAttributes']['season']
+    lvl = econ.arena_level(acct)
+    g = econ.per_game(export, fr, team, acct)
+    embed.title = f"{team['region']} {team['name']} arena"
+    built = ', '.join(t['name'] for t in econ.ARENA_TIERS[:lvl]) or 'No upgrades yet'
+    embed.add_field(name='Upgrades', value=built, inline=False)
+    embed.add_field(name='Capacity', value=f"{econ.arena_capacity(acct):,}", inline=True)
+    embed.add_field(name='Ticket price', value=f"${econ.ticket_price(export, acct)} (normal ${econ.default_price(export)})", inline=True)
+    embed.add_field(name='Expected crowd', value=f"{g['attendance']:,}", inline=True)
+    embed.add_field(name='Per home game', value=f"tickets {money(g['tickets'])} · local TV {money(g['localtv'])} · merch {money(g['merch'])}\n"
+                                                f"plus national TV {money(econ.national_tv_per_game(export, fr))} every game", inline=False)
+    rev = acct.get('revenue', {}).get(str(season))
+    if rev:
+        embed.add_field(name=f'{season} income so far', value=money(rev), inline=True)
+    if lvl < len(econ.ARENA_TIERS):
+        nxt = econ.ARENA_TIERS[lvl]
+        cost = nxt['cost'] * 1000 * econ.cap_scale(export)
+        embed.add_field(name='Next upgrade', value=f"{nxt['name']} for {money(cost)} — owner: `-renovate buy`", inline=False)
+    return embed
+
+
+async def ticketprice(embed, text, ci, export):
+    team, args = _can_manage(ci, export, text)
+    if team is None:
+        embed.add_field(name='Not allowed', value=args)
+        return embed
+    acct = account(ci['serverId'], team['tid'], create=True)
+    normal = econ.default_price(export)
+    if not args:
+        embed.add_field(name='Ticket price', value=f"{team['abbrev']} charges ${econ.ticket_price(export, acct)} (normal ${normal}).\n"
+                                                   f"Change it with `-ticketprice [dollars]`, or `-ticketprice normal`.")
+        return embed
+    if args[0].lower() == 'normal':
+        acct.pop('ticketprice', None)
+    else:
+        try:
+            price = int(round(float(args[0].replace('$', ''))))
+        except ValueError:
+            embed.add_field(name='Format', value='`-ticketprice [dollars]`, e.g. `-ticketprice 95`')
+            return embed
+        lo, hi = max(5, normal // 4), normal * 3
+        if not lo <= price <= hi:
+            embed.add_field(name='Out of range', value=f"Pick a price between ${lo} and ${hi}.")
+            return embed
+        acct['ticketprice'] = price
+    await basics.save_db(serversList)
+    g = econ.per_game(export, _franchise(ci['serverId']), team, acct)
+    embed.add_field(name='Ticket price set', value=f"{team['abbrev']} now charges ${econ.ticket_price(export, acct)}. "
+                                                   f"Expected crowd {g['attendance']:,}, about {money(g['tickets'])} per home game.")
+    return embed
+
+
+async def renovate(embed, text, ci, export):
+    team, args = _can_manage(ci, export, text)
+    if team is None:
+        embed.add_field(name='Not allowed', value=args)
+        return embed
+    acct = account(ci['serverId'], team['tid'], create=True)
+    lvl = econ.arena_level(acct)
+    lines = []
+    for i, t in enumerate(econ.ARENA_TIERS):
+        cost = t['cost'] * 1000 * econ.cap_scale(export)
+        mark = '✅' if i < lvl else ('➡️' if i == lvl else '⬜')
+        cap = f", +{t['capacity']:,} seats" if t['capacity'] else ''
+        lines.append(f"{mark} **{t['name']}** — {money(cost)} (+{int(t['interest'] * 100)}% fan interest{cap})")
+    if lvl >= len(econ.ARENA_TIERS):
+        embed.add_field(name='Arena', value='\n'.join(lines) + '\n\nEvery upgrade is done!', inline=False)
+        return embed
+    nxt = econ.ARENA_TIERS[lvl]
+    cost = nxt['cost'] * 1000 * econ.cap_scale(export)
+    if not args or args[0].lower() != 'buy':
+        embed.add_field(name=f"{team['abbrev']} arena upgrades", value='\n'.join(lines) +
+                        f"\n\nBuy the next one with `-renovate buy`. Upgrades are permanent and raise attendance.", inline=False)
+        return embed
+    if not has_cash(acct) or acct['cash'] < cost:
+        have = money(acct['cash']) if has_cash(acct) else '$0'
+        embed.add_field(name='Not enough cash', value=f"{nxt['name']} costs {money(cost)}; {team['abbrev']} has {have}.")
+        return embed
+    acct['arena'] = lvl + 1
+    record(acct, export['gameAttributes']['season'], -cost, f"arena upgrade: {nxt['name']}")
+    await basics.save_db(serversList)
+    embed.add_field(name='Upgrade built! 🏗️', value=f"{team['region']} {team['name']} built **{nxt['name']}** for {money(cost)}. "
+                                                    f"Cash left: {money(acct['cash'])}.")
+    return embed
+
+
+async def revenuescale(embed, text, ci, export):
+    fr = _franchise(ci['serverId'])
+    if len(text) > 1:
+        try:
+            v = float(text[1])
+            if not 0.1 <= v <= 10:
+                raise ValueError
+            fr['revenuescale'] = v
+            await basics.save_db(serversList)
+        except ValueError:
+            embed.add_field(name='Format', value='`-revenuescale [number]`, between 0.1 and 10. 1 is normal.')
+            return embed
+    embed.add_field(name='Revenue scale', value=f"x{fr.get('revenuescale', 1.0)} — all team income is multiplied by this. "
+                                                f"Raise it if teams are going broke too fast, lower it if everyone is rich.")
     return embed
 
 
@@ -369,9 +604,14 @@ commandFuncs = {
     'addcash': addcash,
     'paysalaries': paysalaries,
     'franchise': franchise_toggle,
+    'collect': collect,
+    'arena': arena,
+    'ticketprice': ticketprice,
+    'renovate': renovate,
+    'revenuescale': revenuescale,
 }
 
-MOD_ONLY = ['setowner', 'removeowner', 'setcash', 'addcash', 'paysalaries', 'franchise']
+MOD_ONLY = ['setowner', 'removeowner', 'setcash', 'addcash', 'paysalaries', 'franchise', 'collect', 'revenuescale']
 SETUP_WHILE_OFF = ['franchise', 'setowner', 'removeowner', 'setcash', 'addcash']
 
 
@@ -379,7 +619,8 @@ async def process_text(text, message):
     export = shared_info.serverExports[str(message.guild.id)]
     season = export['gameAttributes']['season']
     command = str.lower(text[0])
-    ci = {'serverId': str(message.guild.id), 'userId': str(message.author.id), 'message': message}
+    ci = {'serverId': str(message.guild.id), 'userId': str(message.author.id), 'message': message,
+          'isMod': bool(getattr(getattr(message.author, 'guild_permissions', None), 'manage_messages', False))}
     team = _users_team(ci['serverId'], export, ci['userId'])
     color = pull_info.tinfo(team)['color'] if team else pull_info.tgeneric(-1)['color']
     embed = discord.Embed(title='Franchise', description=f"{season} season", color=color)

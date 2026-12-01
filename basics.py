@@ -373,6 +373,12 @@ async def load_export_content(text, message):
                 path_to_file = data_path(f'exports/{str(message.guild.id)}-export.json')
                 await save_db(shared_info.serverExports[str(message.guild.id)], path_to_file)
                 await message.channel.send('Complete!')
+                # Franchise mode: pay teams their income for games played since the last export
+                try:
+                    import franchise
+                    await franchise.auto_collect(message)
+                except Exception as fe:
+                    print(f"franchise auto-collect failed: {fe}")
                 
                 # AI media reports are posted on demand with -media (mod only),
                 # in whatever channel the mod runs it, not on export load.
