@@ -381,18 +381,8 @@ async def paysalaries(embed, text, ci, export):
     event_lines = []
     for t, acct, owed in teams:
         ev = events.roll(export, t, acct)
-        if ev is None:
-            continue
-        if 'choice' in ev:
-            acct['event'] = ev
-            who = f"<@{acct['owner']}>" if acct.get('owner') else 'a mod'
-            event_lines.append(f"**{t['abbrev']}** {ev['title']} — waiting for {who} (`-event`)")
-            await _dm_owner(acct, f"**{ev['title']}** ({t['region']} {t['name']})\n{ev['text']}\n"
-                                  + '\n'.join(f"`-event {i + 1}` → {o['label']}" for i, o in enumerate(ev['choice']))
-                                  + "\nIf you don't answer within 48 hours, option 2 happens.")
-        else:
-            note = events.apply_effect(acct, season, dict(ev, reason=ev['title']), record)
-            event_lines.append(f"**{t['abbrev']}** {ev['title']}: {ev['text']}{note}")
+        if ev is not None:
+            event_lines.append(await start_event(t, acct, ev, season))
 
     lines = []
     broke = []
@@ -426,6 +416,54 @@ async def _dm_owner(acct, text):
             await user.send(text)
     except Exception as e:
         print(f"franchise DM failed: {e}")
+
+
+async def start_event(t, acct, ev, season):
+    """Apply an automatic event, or store a choice event and DM the owner. Returns a summary line."""
+    if 'choice' in ev:
+        acct['event'] = ev
+        who = f"<@{acct['owner']}>" if acct.get('owner') else 'a mod'
+        await _dm_owner(acct, f"**{ev['title']}** ({t['region']} {t['name']})\n{ev['text']}\n"
+                              + '\n'.join(f"`-event {i + 1}` → {o['label']}" for i, o in enumerate(ev['choice']))
+                              + "\nIf you don't answer within 48 hours, option 2 happens.")
+        return f"**{t['abbrev']}** {ev['title']} — waiting for {who} (`-event`)"
+    note = events.apply_effect(acct, season, dict(ev, reason=ev['title']), record)
+    return f"**{t['abbrev']}** {ev['title']}: {ev['text']}{note}"
+
+
+async def rollevent(embed, text, ci, export):
+    """Mod/testing: give one team (or all) an event right now, in any phase."""
+    season = export['gameAttributes']['season']
+    if len(text) < 2:
+        embed.add_field(name='Format', value='`-rollevent [team]` or `-rollevent all` — triggers a random event right now.')
+        return embed
+    if text[1].lower() == 'all':
+        targets = [t for t in export['teams'] if not t.get('disabled', False)]
+    else:
+        t = _team_by_abbrev(export, text[1])
+        if t is None:
+            embed.add_field(name='Unknown team', value=f"No team `{text[1]}`.")
+            return embed
+        targets = [t]
+    lines = []
+    for t in targets:
+        acct = account(ci['serverId'], t['tid'])
+        if not has_cash(acct):
+            continue
+        if acct.get('event'):
+            lines.append(f"**{t['abbrev']}** already has an event waiting (`-event {t['abbrev']}`)")
+            continue
+        ev = events.roll(export, t, acct, force=True)
+        if ev is not None:
+            lines.append(await start_event(t, acct, ev, season))
+    if not lines:
+        embed.add_field(name='No events', value='Only teams with cash set can get events. Use `-setcash` first.')
+        return embed
+    await basics.save_db(serversList)
+    embed.title = 'Events'
+    for i in range(0, len(lines), 6):
+        embed.add_field(name='\u200b', value='\n'.join(lines[i:i + 6])[:1024], inline=False)
+    return embed
 
 
 def resolve_event(acct, season, idx):
@@ -737,10 +775,11 @@ commandFuncs = {
     'renovate': renovate,
     'revenuescale': revenuescale,
     'event': event,
+    'rollevent': rollevent,
     'repair': repair,
 }
 
-MOD_ONLY = ['setowner', 'removeowner', 'setcash', 'addcash', 'paysalaries', 'franchise', 'collect', 'revenuescale']
+MOD_ONLY = ['rollevent', 'setowner', 'removeowner', 'setcash', 'addcash', 'paysalaries', 'franchise', 'collect', 'revenuescale']
 SETUP_WHILE_OFF = ['franchise', 'setowner', 'removeowner', 'setcash', 'addcash']
 
 

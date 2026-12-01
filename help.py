@@ -186,6 +186,7 @@ franchiseScreen = {
     'ticketprice [dollars]': 'Set your ticket price (owner). Higher prices mean smaller crowds. `normal` resets it',
     'renovate [buy]': 'See arena upgrades, or buy the next one with your team\'s cash (owner)',
     'repair [buy]': 'Restore your arena\'s condition after missed upkeep (owner)',
+    'rollevent [team/all]': 'Trigger a random event right now, any phase — for testing (mod)',
     'event [1/2]': 'See your team\'s current event, or answer it (owner)',
     'collect': 'Pay teams their income for games played since last time. Runs by itself on -load (mod)',
     'revenuescale [number]': 'Multiply all team income, 1 = normal (mod)'
