@@ -366,15 +366,16 @@ async def paysalaries(embed, text, ci, export):
 
     # arena upkeep: paid if the team can afford it, otherwise the arena wears down
     for t, acct, owed in teams:
-        up = econ.upkeep(export, acct)
-        if up <= 0:
-            continue
-        if acct['cash'] >= up:
-            record(acct, season, -up, f"{season} arena upkeep")
-            notes[t['tid']].append(f"upkeep {money(up)}")
-        else:
-            acct['condition'] = max(0.0, econ.condition(acct) - econ.CONDITION_LOSS)
-            notes[t['tid']].append(f"⚠️ couldn't pay upkeep, arena at {int(econ.condition(acct) * 100)}%")
+        for label, up, ckey, cond in (('arena', econ.upkeep(export, acct), 'condition', econ.condition),
+                                      ('practice facility', econ.facility_upkeep(export, acct), 'fcondition', econ.facility_condition)):
+            if up <= 0:
+                continue
+            if acct['cash'] >= up:
+                record(acct, season, -up, f"{season} {label} upkeep")
+                notes[t['tid']].append(f"{label} upkeep {money(up)}")
+            else:
+                acct[ckey] = max(0.0, cond(acct) - econ.CONDITION_LOSS)
+                notes[t['tid']].append(f"⚠️ couldn't pay {label} upkeep, now at {int(cond(acct) * 100)}%")
 
     # random events (unanswered events from last season resolve with option 2 first)
     expire_events(ci['serverId'], export)
@@ -746,6 +747,134 @@ async def renovate(embed, text, ci, export):
     return embed
 
 
+async def facility(embed, text, ci, export):
+    """-facility [team] shows it; owners: -facility buy / -facility repair."""
+    args = text[1:]
+    action = args[-1].lower() if args and args[-1].lower() in ('buy', 'repair') else None
+    if action:
+        team, rest = _can_manage(ci, export, text[:-1])
+        if team is None:
+            embed.add_field(name='Not allowed', value=rest)
+            return embed
+    else:
+        team = _team_by_abbrev(export, args[0]) if args else _users_team(ci['serverId'], export, ci['userId'])
+        if team is None:
+            embed.add_field(name='Which team?', value='Use `-facility [team abbreviation]`.')
+            return embed
+    acct = account(ci['serverId'], team['tid'], create=True)
+    season = export['gameAttributes']['season']
+    lvl = econ.facility_level(acct)
+    cond = econ.facility_condition(acct)
+    scale_ = econ.cap_scale(export)
+    if action == 'buy':
+        if lvl >= len(econ.FACILITY_TIERS):
+            embed.add_field(name='Maxed out', value=f"{team['abbrev']} already has every facility upgrade.")
+            return embed
+        nxt = econ.FACILITY_TIERS[lvl]
+        cost = nxt['cost'] * 1000 * scale_
+        if not has_cash(acct) or acct['cash'] < cost:
+            embed.add_field(name='Not enough cash', value=f"{nxt['name']} costs {money(cost)}; {team['abbrev']} has "
+                                                          f"{money(acct['cash']) if has_cash(acct) else '$0'}.")
+            return embed
+        acct['facility'] = lvl + 1
+        record(acct, season, -cost, f"practice facility: {nxt['name']}")
+        await basics.save_db(serversList)
+        embed.add_field(name='Facility built! 🏋️', value=f"{team['region']} {team['name']} built **{nxt['name']}** for {money(cost)}. "
+                                                         f"Cash left: {money(acct['cash'])}.")
+        return embed
+    if action == 'repair':
+        cost = econ.facility_repair_cost(export, acct)
+        if lvl == 0 or cond >= 1:
+            embed.add_field(name='Nothing to repair', value=f"{team['abbrev']}'s facility is at {int(cond * 100)}%.")
+            return embed
+        if not has_cash(acct) or acct['cash'] < cost:
+            embed.add_field(name='Not enough cash', value=f"Repair costs {money(cost)}.")
+            return embed
+        record(acct, season, -cost, f"practice facility repair ({int(cond * 100)}% → 100%)")
+        acct['fcondition'] = 1.0
+        await basics.save_db(serversList)
+        embed.add_field(name='Repaired 🔧', value=f"{team['abbrev']}'s facility is back to 100%. Cash left: {money(acct['cash'])}.")
+        return embed
+    embed.title = f"{team['region']} {team['name']} practice facility"
+    lines = []
+    for i, t in enumerate(econ.FACILITY_TIERS):
+        mark = '✅' if i < lvl else ('➡️' if i == lvl else '⬜')
+        cost = t['cost'] * 1000 * scale_
+        lines.append(f"{mark} **{t['name']}** — {money(cost)}, upkeep {money(cost * econ.UPKEEP_RATE)}/season\n"
+                     f"　good season +{t['good']} rating point{'s' if t['good'] > 1 else ''}, great season +{t['great']}")
+    embed.add_field(name='Upgrades', value='\n'.join(lines), inline=False)
+    if lvl:
+        embed.add_field(name='Condition', value=f"{int(cond * 100)}%" + (' — `-facility repair`' if cond < 1 else ''), inline=True)
+        embed.add_field(name='Upkeep per season', value=money(econ.facility_upkeep(export, acct)), inline=True)
+    embed.add_field(name='How it works', value=(
+        f"Once a season, players on the team who played well get a small boost to some of their best ratings.\n"
+        f"Good season: {econ.MIN_GP}+ games, {econ.MIN_MPG}+ min/game, PER {econ.GOOD_PER}+. Great season: PER {econ.GREAT_PER}+. "
+        f"Players over {econ.MAX_AGE} don't get boosts. A worn-down facility gives smaller boosts.\n"
+        f"Owners: `-facility buy` for the next upgrade."), inline=False)
+    return embed
+
+
+async def facilityprogs(embed, text, ci, export):
+    """Mod: apply this season's practice-facility boosts (once per season)."""
+    import random
+    import player_commands
+    from data_dir import data_path
+    ga = export['gameAttributes']
+    season = ga['season']
+    fr = _franchise(ci['serverId'])
+    force = len(text) > 1 and text[1].lower() == 'force'
+    if ga['phase'] < 3:
+        embed.add_field(name='Not yet', value='Run this after the regular season ends (playoffs, draft, re-signings or free agency), '
+                                              'so the whole season counts.')
+        return embed
+    done = fr.setdefault('facprogs', [])
+    if season in done and not force:
+        embed.add_field(name='Already done', value=f"Facility boosts for {season} were already given. `-facilityprogs force` to run again.")
+        return embed
+    lines = []
+    for t in export['teams']:
+        if t.get('disabled', False):
+            continue
+        acct = account(ci['serverId'], t['tid'])
+        if not acct or not econ.facility_level(acct):
+            continue
+        for p in export['players']:
+            if p['tid'] != t['tid'] or not p.get('ratings'):
+                continue
+            if season - p.get('born', {}).get('year', season) > econ.MAX_AGE:
+                continue
+            line = econ.season_line(p, season)
+            pts, kind = econ.facility_points(acct, line)
+            if pts <= 0:
+                continue
+            r = p['ratings'][-1]
+            best = sorted((a for a in econ.DEV_ATTRS if a in r and r[a] < 100), key=lambda a: r[a], reverse=True)[:5]
+            picks = random.sample(best, min(pts, len(best)))
+            if not picks:
+                continue
+            old_ovr = r['ovr']
+            gap = r['pot'] - r['ovr']
+            for a in picks:
+                r[a] += 1
+            r['ovr'] = player_commands.ovr(r)
+            r['pot'] = min(100, max(r['pot'], gap + r['ovr']))
+            r['skills'] = player_commands.skills_from_comp(player_commands.calccompsingle(r, True))
+            lines.append(f"**{p['firstName']} {p['lastName']}** ({t['abbrev']}, {kind} season, {line['per']:.1f} PER): "
+                         + ', '.join(f"+1 {a}" for a in picks) + (f" → {old_ovr}→{r['ovr']} OVR" if r['ovr'] != old_ovr else ''))
+    if season not in done:
+        done.append(season)
+    await basics.save_db(serversList)
+    embed.title = f"{season} practice facility boosts"
+    if not lines:
+        embed.add_field(name='No boosts', value='No player on a team with a practice facility had a good enough season.')
+        return embed
+    await basics.save_db(export, data_path(f"exports/{ci['serverId']}-export.json"))
+    for i in range(0, len(lines), 10):
+        embed.add_field(name='\u200b', value='\n'.join(lines[i:i + 10])[:1024], inline=False)
+    embed.add_field(name='Saved', value='Run -updateexport to get a new export link, then import it into BBGM.', inline=False)
+    return embed
+
+
 async def revenuescale(embed, text, ci, export):
     fr = _franchise(ci['serverId'])
     if len(text) > 1:
@@ -805,10 +934,12 @@ commandFuncs = {
     'event': event,
     'rollevent': rollevent,
     'eventchance': eventchance,
+    'facility': facility,
+    'facilityprogs': facilityprogs,
     'repair': repair,
 }
 
-MOD_ONLY = ['eventchance', 'rollevent', 'setowner', 'removeowner', 'setcash', 'addcash', 'paysalaries', 'franchise', 'collect', 'revenuescale']
+MOD_ONLY = ['facilityprogs', 'eventchance', 'rollevent', 'setowner', 'removeowner', 'setcash', 'addcash', 'paysalaries', 'franchise', 'collect', 'revenuescale']
 SETUP_WHILE_OFF = ['franchise', 'setowner', 'removeowner', 'setcash', 'addcash']
 
 

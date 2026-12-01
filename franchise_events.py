@@ -69,12 +69,14 @@ def _repair(export, team, acct, k, season):
     has_arena = econ.arena_level(acct) > 0
     risk = ('50% chance the arena loses 25% condition' if has_arena
             else '50% chance of closed sections all season (-5% fan interest)')
+    hit = ({'condition': -0.25, 'text': 'Bad luck: the arena took damage and lost 25% condition.'} if has_arena
+           else {'interest': -0.05, 'text': 'Bad luck: sections stay closed all season (-5% fan interest).'})
     return {'title': '🛠️ Arena repair emergency',
             'text': f"Inspectors found serious damage in the arena.",
             'choice': [
                 {'label': f"Fix it now for {_money(cost)}", 'cash': -cost},
-                {'label': f"Wait and hope ({risk})", 'risk': {'chance': 0.5, 'condition': -0.25 if has_arena else 0,
-                                                            'interest': 0 if has_arena else -0.05}},
+                {'label': f"Wait and hope ({risk})",
+                 'risk': {'chance': 0.5, 'hit': hit, 'miss': {'text': 'Lucky: nothing bad happened.'}}},
             ]}
 
 
@@ -109,6 +111,53 @@ def _gala(export, team, acct, k, season):
             ]}
 
 
+def _injury(export, team, acct, k, season):
+    star = _star(export, team['tid'])
+    amount = _m(k * random.uniform(2000, 4000))
+    return {'title': '🚑 Star injured',
+            'text': f"{star[1]} goes down with an injury. Jersey sales fall and fans are gloomier "
+                    f"(-{_money(amount)}, -4% fan interest this season).",
+            'cash': -amount, 'interest': -0.04}
+
+
+def _playoff_hype(export, team, acct, k, season):
+    return {'title': '🏆 Playoff hype',
+            'text': 'Last season\'s playoff run has the city fired up. +5% fan interest this season.',
+            'interest': 0.05}
+
+
+def _trade_demand(export, team, acct, k, season):
+    star = _star(export, team['tid'])
+    cost = _m(k * 5000)
+    return {'title': '😤 Star wants out',
+            'text': f"{star[1]} tells reporters he's unhappy and wants a trade.",
+            'choice': [
+                {'label': f"Smooth it over: {_money(cost)} in perks and promises", 'cash': -cost},
+                {'label': 'Stand firm (the drama costs -4% fan interest this season)', 'interest': -0.04},
+            ]}
+
+
+def _tv_deal(export, team, acct, k, season):
+    safe = _m(k * random.uniform(5000, 7000))
+    big = _m(k * random.uniform(12000, 16000))
+    return {'title': '📺 Local TV deal',
+            'text': 'The local TV network wants to renegotiate your broadcast deal.',
+            'choice': [
+                {'label': f"Take the safe offer: {_money(safe)}", 'cash': safe},
+                {'label': f"Hold out for more: 50% chance of {_money(big)}, 50% chance they walk away (nothing)",
+                 'risk': {'chance': 0.5, 'hit': {'cash': big, 'text': f'Great call: the network paid {_money(big)}.'},
+                          'miss': {'text': 'The network walked away. No new money this season.'}}},
+            ]}
+
+
+def _made_playoffs_last(team, season):
+    for s in team.get('seasons', []) or []:
+        if s.get('season') == season - 1:
+            r = s.get('playoffRoundsWon', -1)
+            return isinstance(r, int) and r >= 0
+    return False
+
+
 EVENTS = [
     # key, weight, condition
     ('viral', 2, lambda ex, t, a: (_star(ex, t['tid']) or (0,))[0] >= 65, _viral),
@@ -119,6 +168,10 @@ EVENTS = [
     ('community', 3, lambda ex, t, a: True, _community),
     ('patch', 2, lambda ex, t, a: True, _patch),
     ('gala', 2, lambda ex, t, a: (_star(ex, t['tid']) or (0,))[0] >= 62, _gala),
+    ('injury', 2, lambda ex, t, a: (_star(ex, t['tid']) or (0,))[0] >= 65, _injury),
+    ('playoffhype', 2, lambda ex, t, a: _made_playoffs_last(t, ex['gameAttributes']['season']), _playoff_hype),
+    ('tradedemand', 2, lambda ex, t, a: (_star(ex, t['tid']) or (0,))[0] >= 65, _trade_demand),
+    ('tvdeal', 2, lambda ex, t, a: True, _tv_deal),
 ]
 
 
@@ -150,16 +203,15 @@ def apply_effect(acct, season, effect, record):
         _add_mod(acct, season, effect['interest'], effect.get('reason', 'event'))
     risk = effect.get('risk')
     if risk:
-        if random.random() < risk['chance']:
-            if risk.get('condition'):
-                acct['condition'] = max(0.0, econ.condition(acct) + risk['condition'])
-                note = f" Bad luck: the arena dropped to {int(econ.condition(acct) * 100)}% condition."
-            if risk.get('interest'):
-                _add_mod(acct, season, risk['interest'], effect.get('reason', 'event'))
-                note = ' Bad luck: sections stay closed all season (-5% fan interest).'
-        else:
-            note = ' Lucky: nothing bad happened.'
-    return note
+        out = risk['hit'] if random.random() < risk['chance'] else risk.get('miss', {})
+        if out.get('cash'):
+            record(acct, season, out['cash'], effect.get('reason', 'event'))
+        if out.get('interest'):
+            _add_mod(acct, season, out['interest'], effect.get('reason', 'event'))
+        if out.get('condition'):
+            acct['condition'] = max(0.0, econ.condition(acct) + out['condition'])
+        note = ' ' + out.get('text', '')
+    return note.rstrip()
 
 
 def expired(ev, season):

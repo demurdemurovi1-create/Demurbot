@@ -34,6 +34,8 @@ commandsRaw = {
     'event': 'franchise',
     'rollevent': 'franchise',
     'eventchance': 'franchise',
+    'facility': 'franchise',
+    'facilityprogs': 'franchise',
     'repair': 'franchise',
     "hirecoach": 'coaches',
     "firecoach": 'coaches',

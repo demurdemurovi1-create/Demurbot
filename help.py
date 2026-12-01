@@ -185,6 +185,8 @@ franchiseScreen = {
     'arena [team]': 'Arena upgrades, capacity, ticket price, expected crowd and income per home game',
     'ticketprice [dollars]': 'Set your ticket price (owner). Higher prices mean smaller crowds. `normal` resets it',
     'renovate [buy]': 'See arena upgrades, or buy the next one with your team\'s cash (owner)',
+    'facility [buy/repair]': 'Practice facility: see it, buy the next upgrade or repair it (owner). Good seasons give players small boosts',
+    'facilityprogs': 'Give this season\'s practice facility boosts; run once after the regular season (mod)',
     'repair [buy]': 'Restore your arena\'s condition after missed upkeep (owner)',
     'eventchance [0-100]': 'Chance each team gets an event at payday; 100 = guaranteed every season (mod). Default 50',
     'rollevent [team/all]': 'Trigger a random event right now, any phase — for testing (mod)',

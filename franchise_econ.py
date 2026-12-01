@@ -252,3 +252,71 @@ def tax_rate(export):
 def salary_floor(export):
     ga = export['gameAttributes']
     return ga.get('minPayroll') or ga.get('salaryCap', BASE_CAP) * 0.75
+
+
+# ------------------------------------------------------------------ practice facility
+# Bought in order, with upkeep and condition like the arena. Once per season (-facilityprogs),
+# players on the team who had a good season get a small ratings boost.
+#   good season  = 20+ games, 15+ minutes per game, PER 15+
+#   great season = the same with PER 20+
+FACILITY_TIERS = [
+    {'name': 'Upgraded training center', 'cost': 15, 'good': 1, 'great': 1},
+    {'name': 'Sports science lab', 'cost': 25, 'good': 1, 'great': 2},
+    {'name': 'Elite performance center', 'cost': 40, 'good': 2, 'great': 3},
+]
+GOOD_PER = 15
+GREAT_PER = 20
+MIN_GP = 20
+MIN_MPG = 15
+MAX_AGE = 32              # older players don't get facility boosts
+DEV_ATTRS = ['stre', 'spd', 'jmp', 'endu', 'ins', 'dnk', 'ft', 'fg', 'tp', 'oiq', 'diq', 'drb', 'pss', 'reb']
+
+
+def facility_level(acct):
+    return int(acct.get('facility', 0))
+
+
+def facility_condition(acct):
+    c = acct.get('fcondition', 1.0)
+    return max(0.0, min(1.0, c if isinstance(c, (int, float)) else 1.0))
+
+
+def facility_built_cost(export, acct):
+    return sum(t['cost'] for t in FACILITY_TIERS[:facility_level(acct)]) * 1000 * cap_scale(export)
+
+
+def facility_upkeep(export, acct):
+    return facility_built_cost(export, acct) * UPKEEP_RATE
+
+
+def facility_repair_cost(export, acct):
+    return facility_built_cost(export, acct) * REPAIR_RATE * (1 - facility_condition(acct))
+
+
+def season_line(p, season):
+    """Combined regular-season stats for a player (handles mid-season trades)."""
+    gp = mins = per_w = 0
+    for st in p.get('stats', []) or []:
+        if st.get('season') == season and not st.get('playoffs'):
+            g = st.get('gp', 0) or 0
+            gp += g
+            mins += st.get('min', 0) or 0
+            per_w += (st.get('per', 0) or 0) * g
+    if not gp:
+        return None
+    return {'gp': gp, 'mpg': mins / gp, 'per': per_w / gp}
+
+
+def facility_points(acct, line):
+    """Boost points for one player's season, scaled by facility condition. 0 if not a good season."""
+    lvl = facility_level(acct)
+    if not lvl or line is None or line['gp'] < MIN_GP or line['mpg'] < MIN_MPG or line['per'] < GOOD_PER:
+        return 0, ''
+    tier = FACILITY_TIERS[lvl - 1]
+    great = line['per'] >= GREAT_PER
+    pts = (tier['great'] if great else tier['good']) * facility_condition(acct)
+    whole = int(pts)
+    import random
+    if random.random() < pts - whole:
+        whole += 1
+    return whole, 'great' if great else 'good'
