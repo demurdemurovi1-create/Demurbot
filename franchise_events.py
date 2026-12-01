@@ -127,9 +127,9 @@ def _money(k):
     return f"{'-' if m < 0 else ''}${abs(m):,.2f}".rstrip('0').rstrip('.') + 'M'
 
 
-def roll(export, team, acct, force=False):
+def roll(export, team, acct, force=False, chance=EVENT_CHANCE):
     """Maybe create an event for this team (always, with force). Returns the event dict or None."""
-    if not force and random.random() > EVENT_CHANCE:
+    if not force and random.random() >= chance:
         return None
     options = [(key, w, build) for key, w, cond, build in EVENTS if cond(export, team, acct)]
     if not options:

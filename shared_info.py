@@ -37,7 +37,7 @@ def get_server_lock(guild_id):
         server_locks[sid].set()  # starts unlocked (set = free)
     return server_locks[sid]
 
-modOnlyCommands = ['rollevent','collect','revenuescale','franchise','setowner','removeowner','setcash','addcash','paysalaries','addrating','removetradepen','addredirect','removeredirect','removereleasedplayer','clearalloffers','edit', 'load', 'addgm', 'removegm', 'startdraft', 'runresignings', 'autocut', 'runfa','pausedraft','reprog','resetgamestrade','addrule','deleterule','addaward','removeaward','autofa','applyt1','applyt2','applyt3','echo','media','addsynergy','removesynergy']
+modOnlyCommands = ['eventchance','rollevent','collect','revenuescale','franchise','setowner','removeowner','setcash','addcash','paysalaries','addrating','removetradepen','addredirect','removeredirect','removereleasedplayer','clearalloffers','edit', 'load', 'addgm', 'removegm', 'startdraft', 'runresignings', 'autocut', 'runfa','pausedraft','reprog','resetgamestrade','addrule','deleterule','addaward','removeaward','autofa','applyt1','applyt2','applyt3','echo','media','addsynergy','removesynergy']
 
 SYNERGY_COMMANDS = {'synergy', 'synergylineups', 'leaguesynergy', 'synergysort', 'findsynergy'}
 

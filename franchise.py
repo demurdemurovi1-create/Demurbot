@@ -380,7 +380,10 @@ async def paysalaries(embed, text, ci, export):
     expire_events(ci['serverId'], export)
     event_lines = []
     for t, acct, owed in teams:
-        ev = events.roll(export, t, acct)
+        if acct.get('event'):
+            event_lines.append(f"**{t['abbrev']}** still has an event waiting (`-event {t['abbrev']}`)")
+            continue
+        ev = events.roll(export, t, acct, chance=event_chance(ci['serverId']))
         if ev is not None:
             event_lines.append(await start_event(t, acct, ev, season))
 
@@ -416,6 +419,31 @@ async def _dm_owner(acct, text):
             await user.send(text)
     except Exception as e:
         print(f"franchise DM failed: {e}")
+
+
+def event_chance(serverId):
+    """Chance (0-1) that each team gets an event at payday. Set with -eventchance."""
+    return _franchise(serverId).get('eventchance', events.EVENT_CHANCE * 100) / 100
+
+
+async def eventchance(embed, text, ci, export):
+    fr = _franchise(ci['serverId'])
+    if len(text) > 1:
+        try:
+            v = float(text[1].rstrip('%'))
+            if not 0 <= v <= 100:
+                raise ValueError
+            fr['eventchance'] = v
+            await basics.save_db(serversList)
+        except ValueError:
+            embed.add_field(name='Format', value='`-eventchance [0-100]`, e.g. `-eventchance 100` so every team gets an event every season.')
+            return embed
+    pct = event_chance(ci['serverId']) * 100
+    pct_txt = f"{pct:g}%"
+    embed.add_field(name='Event chance', value=f"Each team has a **{pct_txt}** chance of an event when `-paysalaries` runs." +
+                    (" Every team is guaranteed one." if pct >= 100 else '') +
+                    "\nChange it with `-eventchance [0-100]`. `-rollevent` always gives an event.", inline=False)
+    return embed
 
 
 async def start_event(t, acct, ev, season):
@@ -776,10 +804,11 @@ commandFuncs = {
     'revenuescale': revenuescale,
     'event': event,
     'rollevent': rollevent,
+    'eventchance': eventchance,
     'repair': repair,
 }
 
-MOD_ONLY = ['rollevent', 'setowner', 'removeowner', 'setcash', 'addcash', 'paysalaries', 'franchise', 'collect', 'revenuescale']
+MOD_ONLY = ['eventchance', 'rollevent', 'setowner', 'removeowner', 'setcash', 'addcash', 'paysalaries', 'franchise', 'collect', 'revenuescale']
 SETUP_WHILE_OFF = ['franchise', 'setowner', 'removeowner', 'setcash', 'addcash']
 
 
