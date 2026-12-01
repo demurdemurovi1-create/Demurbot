@@ -5,7 +5,7 @@ import pull_info
 import basics
 import discord
 import random
-import plotly_express as px
+from lazy_plotly import px, write_png
 import player_commands
 import json
 import asyncio
@@ -268,7 +268,7 @@ def rostergraph(embed, team, commandInfo):
             title=secondstatname,
         ))
         #fig.show()
-        fig.write_image('second_figure.png',height=630)
+        write_png(fig, 'second_figure.png', height=630)
         del fig
         prefix = serversList[str(message.guild.id)]['prefix']
         t += "Circle size corresponds to minutes played.\ncall "+prefix+"rgoptions to see options"

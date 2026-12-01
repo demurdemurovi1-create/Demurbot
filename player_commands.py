@@ -1,11 +1,10 @@
 from shared_info import serverExports
 import pull_info
 import basics
-import plotly_express as px
+from lazy_plotly import px, go, write_png
 import pandas
 import random
 import math
-import plotly.graph_objects as go
 from shared_info import trivias
 import discord
 import shared_info
@@ -1788,7 +1787,7 @@ def progressionchart(embed, player, commandInfo):
     fig = px.line(df,labels = {"index":typeto,"value":"Amount"}, title = "Career progression of "+statnames[tochart]+pgv, markers = True)
 
 
-    fig.write_image('first_figure.png')
+    write_png(fig, 'first_figure.png')
     del fig
     return embed
 
@@ -1846,7 +1845,7 @@ def progschart(embed, player, commandInfo):
         range=[0,100] # Here
     ) # Here
     )
-    fig.write_image('first_figure.png')
+    write_png(fig, 'first_figure.png')
     del fig
     return embed
 def series(embed, player, commandInfo):
@@ -2482,7 +2481,7 @@ def progspredict(embed, player, commandInfo):
         embed.add_field(name="90th percentile",value=peaks[int(9*len(peaks)/10)],inline=True)
     
     embed.add_field(name="Sample Size",value=str(len(peaks)),inline=True)
-    fig.write_image('first_figure.png')
+    write_png(fig, 'first_figure.png')
     del fig
     print("wrote")
     embed.add_field(name= "Tip", value = "Now you can call progspredict on individual ratings! For example '-progspredict Victor Wembanyama reb' plots outcomes for Victor Wembanyama's peak rebounding rating!", inline= False)

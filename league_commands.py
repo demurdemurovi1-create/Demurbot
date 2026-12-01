@@ -7,11 +7,23 @@ import random
 import json
 import numpy as np
 import discord
-from sklearn.linear_model import LinearRegression
-import plotly_express as px
+from lazy_plotly import px, write_png
 import player_commands
 
 import pandas
+
+
+class LinearRegression:
+    """Drop-in for sklearn's LinearRegression with one feature (plain least squares).
+    Avoids loading scikit-learn/scipy, which cost ~80 MB of RAM at startup."""
+    def fit(self, X, y):
+        x = np.asarray(X, dtype=float).ravel()
+        slope, intercept = np.polyfit(x, np.asarray(y, dtype=float), 1)
+        self.coef_ = np.array([slope])
+        self.intercept_ = float(intercept)
+        return self
+
+
 #LEAGUE COMMANDS
 def ovr(ratings):
     ovr = 0.159 * (ratings['hgt'] - 47.5) + 0.0777 * (ratings['stre'] - 50.2) +0.123 * (ratings['spd'] - 50.8) +0.051 * (ratings['jmp'] - 48.7) + 0.0632 * (ratings['endu'] - 39.9) + 0.0126 * (ratings['ins'] - 42.4) + 0.0286 * (ratings['dnk'] - 49.5) + 0.0202 * (ratings['ft']- 47.0) + 0.0726 * (ratings['tp'] - 47.1) + 0.133 * (ratings['oiq'] - 46.8) + 0.159 * (ratings['diq'] - 46.7) + 0.059 * (ratings['drb']- 54.8) + 0.062 * (ratings['pss'] - 51.3) +0.01 * (ratings['fg'] - 47.0) +0.01 * (ratings['reb'] - 51.4) + 48.5
@@ -654,7 +666,7 @@ def pickvalue(embed, commandInfo):
         range=[0,100] # Here
     ) # Here
     )
-    fig.write_image('third_figure.png')
+    write_png(fig, 'third_figure.png')
     del fig
 
     return embed
@@ -1781,7 +1793,7 @@ def leaguegraph(embed, commandInfo):
             title=secondstatname,
         ))
         #fig.show()
-        fig.write_image('third_figure.png',height=750, width = 790)
+        write_png(fig, 'third_figure.png', height=750, width=790)
         del fig
 
         t22 = ""
