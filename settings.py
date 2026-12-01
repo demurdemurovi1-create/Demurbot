@@ -168,7 +168,8 @@ async def league_prompt(message):
                     + f"**Max PT Modificiations:** {serverSettings['maxptmod']}" + '\n' + f'*The maximum number of allowed playing time modifications. Edit with {prefix}edit maxptmod [new value].*' + '\n' + '\n'
                     + f"**Max PT Modifier:** {serverSettings['maxptlimit']}" + '\n' + f"**Min PT Modifier:** {serverSettings['minptlimit']}" + '\n' + f"*This regulates the maximum and minimum amounts of modification a GM can do to playing time. With current settings, they cannot increase a player's playing time OVR by more than {(float(serverSettings['maxptlimit'])-1)}% or decrease it to less than {float(serverSettings['minptlimit'])}%. + minutes corresponds to a 25% increase, so 1.25, whereas - corresponds to 75%, so 0.75. Adjust with {prefix}edit maxptlimit or {prefix}edit minptlimit [new max/min modifier].*" + '\n' + '\n'
                     + f"**Max OVR that can be released:** {serverSettings['maxovrrelease']}" + '\n' + f"*Players higher than this rating can not be released. Edit with {prefix}edit maxovrrelease [new OVR].*" + '\n' + '\n'
-                    + f"**Position Changes:** {serverSettings.get('poschanges', 'on')}" + '\n' + f"*When off, GMs cannot use {prefix}changepos. Edit with {prefix}edit poschanges [on/off].*")
+                    + f"**Position Changes:** {serverSettings.get('poschanges', 'on')}" + '\n' + f"*When off, GMs cannot use {prefix}changepos. Edit with {prefix}edit poschanges [on/off].*" + '\n' + '\n'
+                    + f"**Franchise Mode (owners & team money):** {serverSettings.get('franchisemode', 'off')}" + '\n' + f"*When on, teams can't re-sign or sign players they can't afford. Edit with {prefix}franchise [on/off].*")
     await message.channel.send(embed=embed)
 
 async def draft_prompt(message):

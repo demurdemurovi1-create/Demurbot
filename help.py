@@ -172,6 +172,18 @@ coachesScreen = {
     'firecoach': 'Remove your team\'s coach (GM only); their record is kept'
 }
 
+franchiseScreen = {
+    'franchise [on/off]': 'Turn owners and team money on or off for this server (mod). Off by default',
+    'bank [team]': 'Team cash, owner, GM, payroll and recent money moves. Defaults to your team',
+    'moneyboard': 'Every team\'s cash, richest first',
+    'owners': 'List team owners',
+    'setowner [team] [@user]': 'Make someone a team\'s owner (mod)',
+    'removeowner [team]': 'Remove a team\'s owner (mod)',
+    'setcash [team or all] [millions]': 'Set a team\'s cash, e.g. setcash CHI 150 (mod)',
+    'addcash [team] [millions] [reason]': 'Give or take money, e.g. addcash CHI -5 fine (mod)',
+    'paysalaries': 'Charge every team its payroll for this season, once per season (mod)'
+}
+
 modScreen = {
     'settings': 'View and edit all server settings',
     'edit [setting] [value]': 'Change a specific setting',
@@ -228,6 +240,7 @@ helpScreens = {
     'draft': {'commands': draftScreen, 'description': 'Build your draft board and make picks.'},
     'roster': {'commands': rosterScreen, 'description': 'Manage your lineup, playing time, and roster moves.'},
     'synergy': {'commands': synergyScreen, 'description': 'Player and lineup synergy tools. Mods can switch them off.'},
+    'franchise': {'commands': franchiseScreen, 'description': 'Team owners and money. Teams can\'t re-sign or sign players they can\'t afford.'},
     'coaches': {'commands': coachesScreen, 'description': 'Optional, just-for-fun coaches who take on their team\'s record.'},
     'charts': {'commands': chartScreen, 'description': 'Graphs, charts, and data visualization tools.'},
     'mods': {'commands': modScreen, 'description': 'Admin commands. Requires "Manage Messages" permission.'}

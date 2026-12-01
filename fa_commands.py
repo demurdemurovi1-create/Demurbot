@@ -5,6 +5,7 @@ import pull_info
 import basics
 import discord
 import free_agency_runner
+import franchise
 import asyncio
 import os
 import random
@@ -1938,6 +1939,11 @@ async def runresign(embed, text, commandInfo):
                             print(serversList[str(commandInfo['serverId'])]['hardcap'])
                             if payroll + t['amount']*1000 > float(serversList[str(commandInfo['serverId'])]['hardcap'])*1000:
                                 valid = False
+                            if valid:
+                                canAfford, _why = franchise.afford_check(commandInfo['serverId'], export, team['tid'], t['amount']*1000)
+                                if not canAfford:
+                                    valid = False
+                                    text += '• ~~' + p['firstName'] + ' ' + p['lastName'] + '~~ - can\'t afford $' + str(t['amount']) + 'M (not enough team cash)' + '\n'
                             if valid:
                                 print("ok")
                                 accepted = False

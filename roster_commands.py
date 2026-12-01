@@ -5,6 +5,7 @@ import pull_info
 import basics
 import discord
 import free_agency_runner
+import franchise
 import asyncio
 import os
 import copy
@@ -488,6 +489,11 @@ async def acceptto(embed, text, commandInfo):
                     print(amount)
                     print(serverSettings['hardcap'])
                     valid = False
+                if valid:
+                    canAfford, why = franchise.afford_check(commandInfo['serverId'], export, commandInfo['userTid'], amount)
+                    if not canAfford:
+                        valid = False
+                        embed.add_field(name="Not enough team cash", value=why, inline=False)
             #3. player currently has no team on him
             if p['tid'] >= 0:
                 valid = False
@@ -613,6 +619,11 @@ async def acceptrookieoption(embed, text, commandInfo):
                     print(amount)
                     print(serverSettings['hardcap'])
                     valid = False
+                if valid:
+                    canAfford, why = franchise.afford_check(commandInfo['serverId'], export, commandInfo['userTid'], amount)
+                    if not canAfford:
+                        valid = False
+                        embed.add_field(name="Not enough team cash", value=why, inline=False)
             #2. player currently has no team on him
             if p['tid'] >= 0:
                 valid = False

@@ -12,10 +12,20 @@ import teams
 import analytics
 import help
 import coaches
+import franchise
 
 
 commandsRaw = {
     "coaches": 'coaches',
+    'bank': 'franchise',
+    'moneyboard': 'franchise',
+    'owners': 'franchise',
+    'setowner': 'franchise',
+    'removeowner': 'franchise',
+    'setcash': 'franchise',
+    'addcash': 'franchise',
+    'paysalaries': 'franchise',
+    'franchise': 'franchise',
     "hirecoach": 'coaches',
     "firecoach": 'coaches',
     "settings": 'settings',
@@ -210,7 +220,8 @@ commandTypes = {
     'update': basics.update_export,
     'help': help.process_text,
     'analytics': analytics.process_text,
-    'coaches': coaches.process_text
+    'coaches': coaches.process_text,
+    'franchise': franchise.process_text
 }
 commands = {}
 
@@ -256,6 +267,7 @@ settingsDirectory = {
     'dynamicfa':sc.onoff,
     'tradeapproval':sc.onoff,
     'poschanges':sc.onoff,
-    'synergy':sc.onoff
+    'synergy':sc.onoff,
+    'franchisemode':sc.onoff
 }
 

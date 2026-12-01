@@ -4,6 +4,7 @@ serversList = shared_info.serversList
 import basics
 import pull_info
 import fa_commands
+import franchise
 import discord
 import copy
 import random
@@ -450,6 +451,14 @@ async def validitytest(o,p,players,season,invalidations,signings,export,serverSe
                 if len(invalidations) < 50:
                     invalidations.append(message)
         o['bird'] = birdPlayer
+
+        #TEAM CASH (franchise money system; teams without cash set are not limited)
+        canAfford, _why = franchise.afford_check(serverId, export, o['team'], o['amount']*1000)
+        if not canAfford:
+            valid = False
+            message = f"{playerName}'s offer from the {teamName} invalidated: not enough team cash."
+            if len(invalidations) < 50:
+                invalidations.append(message)
         
         #HOLDOUTS
         holdoutMultiplier = float(serverSettings['holdout'])/100
