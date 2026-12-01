@@ -18,6 +18,7 @@ import shared_info
 import basics
 import pull_info
 import franchise_econ as econ
+import franchise_events as events
 
 serversList = shared_info.serversList
 
@@ -363,6 +364,36 @@ async def paysalaries(embed, text, ci, export):
                 record(acct, season, pool / len(poor), f"{season} revenue sharing (received)")
                 notes[t['tid']].append(f"rev share +{money(pool / len(poor))}")
 
+    # arena upkeep: paid if the team can afford it, otherwise the arena wears down
+    for t, acct, owed in teams:
+        up = econ.upkeep(export, acct)
+        if up <= 0:
+            continue
+        if acct['cash'] >= up:
+            record(acct, season, -up, f"{season} arena upkeep")
+            notes[t['tid']].append(f"upkeep {money(up)}")
+        else:
+            acct['condition'] = max(0.0, econ.condition(acct) - econ.CONDITION_LOSS)
+            notes[t['tid']].append(f"⚠️ couldn't pay upkeep, arena at {int(econ.condition(acct) * 100)}%")
+
+    # random events (unanswered events from last season resolve with option 2 first)
+    expire_events(ci['serverId'], export)
+    event_lines = []
+    for t, acct, owed in teams:
+        ev = events.roll(export, t, acct)
+        if ev is None:
+            continue
+        if 'choice' in ev:
+            acct['event'] = ev
+            who = f"<@{acct['owner']}>" if acct.get('owner') else 'a mod'
+            event_lines.append(f"**{t['abbrev']}** {ev['title']} — waiting for {who} (`-event`)")
+            await _dm_owner(acct, f"**{ev['title']}** ({t['region']} {t['name']})\n{ev['text']}\n"
+                                  + '\n'.join(f"`-event {i + 1}` → {o['label']}" for i, o in enumerate(ev['choice']))
+                                  + "\nIf you don't answer within 48 hours, option 2 happens.")
+        else:
+            note = events.apply_effect(acct, season, dict(ev, reason=ev['title']), record)
+            event_lines.append(f"**{t['abbrev']}** {ev['title']}: {ev['text']}{note}")
+
     lines = []
     broke = []
     for t, acct, owed in teams:
@@ -382,6 +413,88 @@ async def paysalaries(embed, text, ci, export):
         embed.add_field(name='In debt', value=', '.join(broke) +
                         ' — these teams can\'t add salary (re-signings, free agents, options) until they\'re back in the black.',
                         inline=False)
+    for i in range(0, len(event_lines), 6):
+        embed.add_field(name='Season events' if i == 0 else '\u200b', value='\n'.join(event_lines[i:i + 6])[:1024], inline=False)
+    return embed
+
+
+# ------------------------------------------------------------------ events
+async def _dm_owner(acct, text):
+    try:
+        if acct.get('owner') and shared_info.bot:
+            user = shared_info.bot.get_user(int(acct['owner'])) or await shared_info.bot.fetch_user(int(acct['owner']))
+            await user.send(text)
+    except Exception as e:
+        print(f"franchise DM failed: {e}")
+
+
+def resolve_event(acct, season, idx):
+    ev = acct.pop('event')
+    opt = ev['choice'][idx]
+    effect = dict(opt, reason=f"{ev['title']}: {opt['label']}")
+    note = events.apply_effect(acct, ev.get('season', season), effect, record)
+    return f"{ev['title']}: {opt['label']}.{note}"
+
+
+def expire_events(serverId, export):
+    """Unanswered events older than 48h (or from a past season) resolve with option 2."""
+    season = export['gameAttributes']['season']
+    out = []
+    for k, acct in _franchise(serverId)['teams'].items():
+        ev = acct.get('event')
+        if ev and events.expired(ev, season):
+            out.append((k, resolve_event(acct, season, 1)))
+    return out
+
+
+async def event(embed, text, ci, export):
+    team, args = _can_manage(ci, export, text)
+    if team is None:
+        embed.add_field(name='Not allowed', value=args)
+        return embed
+    acct = account(ci['serverId'], team['tid'], create=True)
+    ev = acct.get('event')
+    if not ev:
+        embed.add_field(name='No event waiting', value=f"{team['abbrev']} has no decision to make right now.")
+        return embed
+    if args and args[0] in ('1', '2'):
+        result = resolve_event(acct, export['gameAttributes']['season'], int(args[0]) - 1)
+        await basics.save_db(serversList)
+        embed.add_field(name='Decision made', value=f"{team['abbrev']} — {result}", inline=False)
+        if has_cash(acct):
+            embed.add_field(name='Cash', value=money(acct['cash']))
+        return embed
+    left = max(0, int((ev['created'] + events.ANSWER_SECONDS - __import__('time').time()) / 3600))
+    embed.add_field(name=ev['title'], value=ev['text'] + '\n\n' +
+                    '\n'.join(f"`-event {i + 1}` → {o['label']}" for i, o in enumerate(ev['choice'])) +
+                    f"\n\n{left}h left to answer. If nobody answers, option 2 happens.", inline=False)
+    return embed
+
+
+async def repair(embed, text, ci, export):
+    team, args = _can_manage(ci, export, text)
+    if team is None:
+        embed.add_field(name='Not allowed', value=args)
+        return embed
+    acct = account(ci['serverId'], team['tid'], create=True)
+    cond = econ.condition(acct)
+    cost = econ.repair_cost(export, acct)
+    if econ.arena_level(acct) == 0 or cond >= 1:
+        embed.add_field(name='Nothing to repair', value=f"{team['abbrev']}'s arena is at {int(cond * 100)}% condition.")
+        return embed
+    if not args or args[0].lower() != 'buy':
+        embed.add_field(name='Arena repair', value=f"{team['abbrev']}'s arena is at **{int(cond * 100)}%** condition, so upgrades give "
+                                                   f"only {int(cond * 100)}% of their bonus.\nA full repair costs {money(cost)}. "
+                                                   f"Pay with `-repair buy`.", inline=False)
+        return embed
+    if not has_cash(acct) or acct['cash'] < cost:
+        embed.add_field(name='Not enough cash', value=f"Repair costs {money(cost)}; {team['abbrev']} has "
+                                                      f"{money(acct['cash']) if has_cash(acct) else '$0'}.")
+        return embed
+    record(acct, export['gameAttributes']['season'], -cost, f"arena repair ({int(cond * 100)}% → 100%)")
+    acct['condition'] = 1.0
+    await basics.save_db(serversList)
+    embed.add_field(name='Repaired 🔧', value=f"{team['abbrev']}'s arena is back to 100%. Cash left: {money(acct['cash'])}.")
     return embed
 
 
@@ -474,10 +587,17 @@ async def arena(embed, text, ci, export):
     built = ', '.join(t['name'] for t in econ.ARENA_TIERS[:lvl]) or 'No upgrades yet'
     embed.add_field(name='Upgrades', value=built, inline=False)
     embed.add_field(name='Capacity', value=f"{econ.arena_capacity(acct):,}", inline=True)
-    embed.add_field(name='Ticket price', value=f"${econ.ticket_price(export, acct)} (normal ${econ.default_price(export)})", inline=True)
+    embed.add_field(name='Ticket price', value=f"${econ.ticket_price(export, acct)} (normal ${econ.team_normal_price(export, acct)})", inline=True)
     embed.add_field(name='Expected crowd', value=f"{g['attendance']:,}", inline=True)
     embed.add_field(name='Per home game', value=f"tickets {money(g['tickets'])} · local TV {money(g['localtv'])} · merch {money(g['merch'])}\n"
                                                 f"plus national TV {money(econ.national_tv_per_game(export, fr))} every game", inline=False)
+    if lvl:
+        embed.add_field(name='Condition', value=f"{int(econ.condition(acct) * 100)}%" +
+                        (' — `-repair` to fix' if econ.condition(acct) < 1 else ''), inline=True)
+        embed.add_field(name='Upkeep per season', value=money(econ.upkeep(export, acct)), inline=True)
+    mod = econ.season_interest_mod(acct, season)
+    if mod:
+        embed.add_field(name='Events this season', value=f"{'+' if mod > 0 else ''}{int(round(mod * 100))}% fan interest", inline=True)
     rev = acct.get('revenue', {}).get(str(season))
     if rev:
         embed.add_field(name=f'{season} income so far', value=money(rev), inline=True)
@@ -530,8 +650,14 @@ async def renovate(embed, text, ci, export):
     for i, t in enumerate(econ.ARENA_TIERS):
         cost = t['cost'] * 1000 * econ.cap_scale(export)
         mark = '✅' if i < lvl else ('➡️' if i == lvl else '⬜')
-        cap = f", +{t['capacity']:,} seats" if t['capacity'] else ''
-        lines.append(f"{mark} **{t['name']}** — {money(cost)} (+{int(t['interest'] * 100)}% fan interest{cap})")
+        fx = [f"+{int(t['interest'] * 100)}% fans", f"+{int(t['premium'] * 100)}% ticket price"]
+        if t['merch']:
+            fx.append(f"+{int(t['merch'] * 100)}% merch")
+        if t['localtv']:
+            fx.append(f"+{int(t['localtv'] * 100)}% local TV")
+        if t['capacity']:
+            fx.append(f"+{t['capacity']:,} seats")
+        lines.append(f"{mark} **{t['name']}** — {money(cost)}, upkeep {money(cost * econ.UPKEEP_RATE)}/season\n　{', '.join(fx)}")
     if lvl >= len(econ.ARENA_TIERS):
         embed.add_field(name='Arena', value='\n'.join(lines) + '\n\nEvery upgrade is done!', inline=False)
         return embed
@@ -539,7 +665,8 @@ async def renovate(embed, text, ci, export):
     cost = nxt['cost'] * 1000 * econ.cap_scale(export)
     if not args or args[0].lower() != 'buy':
         embed.add_field(name=f"{team['abbrev']} arena upgrades", value='\n'.join(lines) +
-                        f"\n\nBuy the next one with `-renovate buy`. Upgrades are permanent and raise attendance.", inline=False)
+                        f"\n\nBuy the next one with `-renovate buy`. Upkeep is charged with salaries each season; "
+                        f"if a team can't pay it, the arena loses {int(econ.CONDITION_LOSS * 100)}% condition.", inline=False)
         return embed
     if not has_cash(acct) or acct['cash'] < cost:
         have = money(acct['cash']) if has_cash(acct) else '$0'
@@ -609,6 +736,8 @@ commandFuncs = {
     'ticketprice': ticketprice,
     'renovate': renovate,
     'revenuescale': revenuescale,
+    'event': event,
+    'repair': repair,
 }
 
 MOD_ONLY = ['setowner', 'removeowner', 'setcash', 'addcash', 'paysalaries', 'franchise', 'collect', 'revenuescale']
@@ -630,6 +759,11 @@ async def process_text(text, message):
         embed.set_footer(text=shared_info.embedFooter(message.guild))
         await message.channel.send(embed=embed)
         return
+    try:
+        if expire_events(ci['serverId'], export):
+            await basics.save_db(serversList)
+    except Exception as e:
+        print(f"franchise expire_events error: {e}")
     try:
         embed = await commandFuncs[command](embed, text, ci, export)
     except Exception as e:

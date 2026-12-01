@@ -24,13 +24,25 @@ BASE_CAPACITY = 18000
 NATIONAL_TV_SEASON = 50000   # $50M per team per season at scale 1.0
 PLAYOFF_PREMIUM = 1.6        # playoff tickets cost this much more
 
-# Arena upgrades, bought in order. cost in $M at scale 1.0
+# Arena upgrades, bought in order. cost in $M at scale 1.0.
+#   interest  : more fans want tickets
+#   premium   : fans accept higher prices (raises the team's normal ticket price)
+#   merch / localtv : % boost to that income
+#   capacity  : extra seats
+# Every upgrade's bonus is multiplied by the arena's condition (100% when maintained).
 ARENA_TIERS = [
-    {'key': 'seats', 'name': 'Premium seating', 'cost': 20, 'interest': 0.03, 'capacity': 0},
-    {'key': 'court', 'name': 'New court & locker rooms', 'cost': 35, 'interest': 0.03, 'capacity': 0},
-    {'key': 'jumbotron', 'name': 'Jumbotron & fan experience', 'cost': 50, 'interest': 0.04, 'capacity': 500},
-    {'key': 'arena', 'name': 'Brand new arena', 'cost': 300, 'interest': 0.08, 'capacity': 2000},
+    {'key': 'seats', 'name': 'Premium seating', 'cost': 25,
+     'interest': 0.02, 'premium': 0.08, 'merch': 0.0, 'localtv': 0.0, 'capacity': 0},
+    {'key': 'court', 'name': 'New court & locker rooms', 'cost': 20,
+     'interest': 0.03, 'premium': 0.04, 'merch': 0.10, 'localtv': 0.0, 'capacity': 0},
+    {'key': 'jumbotron', 'name': 'Jumbotron & fan experience', 'cost': 30,
+     'interest': 0.03, 'premium': 0.05, 'merch': 0.20, 'localtv': 0.05, 'capacity': 500},
+    {'key': 'arena', 'name': 'Brand new arena', 'cost': 120,
+     'interest': 0.06, 'premium': 0.15, 'merch': 0.25, 'localtv': 0.15, 'capacity': 2000},
 ]
+UPKEEP_RATE = 0.05        # 5% of what was spent on upgrades, every season
+CONDITION_LOSS = 0.25     # condition lost in a season the team can't pay upkeep
+REPAIR_RATE = 0.40        # full repair from 0% costs 40% of what the upgrades cost
 
 
 # ------------------------------------------------------------------ inputs
@@ -116,12 +128,45 @@ def arena_level(acct):
     return int(acct.get('arena', 0))
 
 
+def condition(acct):
+    c = acct.get('condition', 1.0)
+    return max(0.0, min(1.0, c if isinstance(c, (int, float)) else 1.0))
+
+
+def arena_bonus(acct, key):
+    """Sum of a bonus over the built upgrades, scaled by condition."""
+    return condition(acct) * sum(t[key] for t in ARENA_TIERS[:arena_level(acct)])
+
+
+def built_cost(export, acct):
+    """What the built upgrades cost (thousands), at this league's scale."""
+    return sum(t['cost'] for t in ARENA_TIERS[:arena_level(acct)]) * 1000 * cap_scale(export)
+
+
+def upkeep(export, acct):
+    return built_cost(export, acct) * UPKEEP_RATE
+
+
+def repair_cost(export, acct):
+    return built_cost(export, acct) * REPAIR_RATE * (1 - condition(acct))
+
+
 def arena_capacity(acct):
-    return BASE_CAPACITY + sum(t['capacity'] for t in ARENA_TIERS[:arena_level(acct)])
+    return BASE_CAPACITY + int(arena_bonus(acct, 'capacity'))
+
+
+def team_normal_price(export, acct):
+    """League normal price, raised by the arena's premium upgrades."""
+    return round(default_price(export) * (1 + arena_bonus(acct, 'premium')))
 
 
 def ticket_price(export, acct):
-    return acct.get('ticketprice') or default_price(export)
+    return acct.get('ticketprice') or team_normal_price(export, acct)
+
+
+def season_interest_mod(acct, season):
+    """Temporary fan-interest changes from this season's events."""
+    return sum(m.get('interest', 0) for m in acct.get('mods', []) if m.get('season') == season)
 
 
 def per_game(export, fr, team, acct, playoff=False):
@@ -131,9 +176,9 @@ def per_game(export, fr, team, acct, playoff=False):
     m = market(export, team)
     star = star_power(export, team['tid'])
     interest = (0.55 + 0.25 * hype(team, season) + 0.2 * win_pct(team, season) + 0.1 * m
-                + 0.03 * min(star, 6) + sum(t['interest'] for t in ARENA_TIERS[:arena_level(acct)]))
+                + 0.03 * min(star, 6) + arena_bonus(acct, 'interest') + season_interest_mod(acct, season))
     price = ticket_price(export, acct)
-    normal = default_price(export)
+    normal = team_normal_price(export, acct)
     ratio = normal / price if price > 0 else 1
     price_factor = ratio ** (1.3 if price > normal else 0.5)
     capacity = arena_capacity(acct)
@@ -141,14 +186,14 @@ def per_game(export, fr, team, acct, playoff=False):
         attendance = capacity
         tickets = attendance * price * PLAYOFF_PREMIUM / 1000
     else:
-        attendance = int(min(capacity, 20500 * interest * price_factor))
+        attendance = int(max(0, min(capacity, 20500 * interest * price_factor)))
         tickets = attendance * price / 1000
     tickets *= float(fr.get('revenuescale', 1.0))
     return {
         'attendance': attendance,
         'tickets': tickets,
-        'localtv': k * (250 + 900 * m),
-        'merch': 0 if playoff else k * (80 + 40 * min(star, 8) + 80 * m),
+        'localtv': k * (250 + 900 * m) * (1 + arena_bonus(acct, 'localtv')),
+        'merch': 0 if playoff else k * (80 + 40 * min(star, 8) + 80 * m) * (1 + arena_bonus(acct, 'merch')),
     }
 
 

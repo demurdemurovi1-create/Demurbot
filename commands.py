@@ -31,6 +31,8 @@ commandsRaw = {
     'ticketprice': 'franchise',
     'renovate': 'franchise',
     'revenuescale': 'franchise',
+    'event': 'franchise',
+    'repair': 'franchise',
     "hirecoach": 'coaches',
     "firecoach": 'coaches',
     "settings": 'settings',
