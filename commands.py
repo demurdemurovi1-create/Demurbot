@@ -13,6 +13,7 @@ import analytics
 import help
 import coaches
 import franchise
+import bp
 
 
 commandsRaw = {
@@ -26,6 +27,7 @@ commandsRaw = {
     'addcash': 'franchise',
     'paysalaries': 'franchise',
     'franchise': 'franchise',
+    'bp': 'bp',
     'collect': 'franchise',
     'arena': 'franchise',
     'ticketprice': 'franchise',
@@ -232,7 +234,8 @@ commandTypes = {
     'help': help.process_text,
     'analytics': analytics.process_text,
     'coaches': coaches.process_text,
-    'franchise': franchise.process_text
+    'franchise': franchise.process_text,
+    'bp': bp.process_text
 }
 commands = {}
 

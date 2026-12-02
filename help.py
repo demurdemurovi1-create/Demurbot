@@ -214,6 +214,7 @@ modScreen = {
     'autocut': 'Auto-release over-roster-limit teams',
     'addrating [player] [amount]': 'Add or subtract rating points',
     'removereleasedplayer': 'Remove a released player\'s contract',
+    'bp [team]': 'GM BP for every team (or one team\'s breakdown): base 6, playoff/ROTY/bottom-3 results and payroll penalties',
     'applyt1 marketing [team]': 'GM BP team marketing Tier 1: 15% off re-signed players (mod)',
     'applyt2 marketing [team]': 'Tier 2: 10% off re-signed players under $37.5M (mod)',
     'applyt3 marketing [team]': 'Tier 3: 5% off re-signed players under $25M (mod)',
