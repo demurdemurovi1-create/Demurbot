@@ -35,6 +35,12 @@ def enabled(serverId):
     return str(serversList.get(str(serverId), {}).get('almultiplier', 'off')).lower() == 'on'
 
 
+def is_cap(p):
+    """CAPs are the players on BBGM's watch list (star icon)."""
+    w = p.get('watch')
+    return bool(w) and w is not False
+
+
 def tier(p, season):
     """Best All-League team (1, 2 or 3) in this season or last season, or None."""
     best = None
@@ -103,13 +109,13 @@ async def process_text(text, message):
                          f"1st Team ×1.5 (min $30M) · 2nd Team ×1.25 (min $20M) · 3rd Team min $10M · "
                          f"max ${ga['maxContract'] / 1000:g}M · supermax ${SUPERMAX / 1000:g}M")
 
-    # All-League players up for re-signing
+    # All-League players and CAPs (BBGM watch list) up for re-signing
     resigning = {n['pid']: n['tid'] for n in export.get('negotiations', []) if n.get('resigning')}
-    players = [p for p in export['players'] if p['pid'] in resigning and tier(p, season)]
+    players = [p for p in export['players'] if p['pid'] in resigning and (tier(p, season) or is_cap(p))]
     if ga['phase'] != PHASE_RESIGN or not players:
         embed.add_field(name='Nobody right now', value=(
             'This works in the re-sign phase. ' if ga['phase'] != PHASE_RESIGN else '') +
-            'It lists All-League players re-signing with their team.', inline=False)
+            'It lists All-League players and CAPs re-signing with their team.', inline=False)
         if not enabled(sid):
             embed.add_field(name='Turn on', value='Mods: `-multiplier on`', inline=False)
         embed.set_footer(text=shared_info.embedFooter(message.guild))
@@ -121,24 +127,33 @@ async def process_text(text, message):
     values = fa_commands.getvalues(export['players'], season, export)
     teams = {t['tid']: t['abbrev'] for t in export['teams']}
     lines = []
+    caps = []
     supers = []
-    for p in sorted(players, key=lambda x: tier(x, season)):
+    for p in sorted(players, key=lambda x: tier(x, season) or 9):
         t = tier(p, season)
         prices = await free_agency_runner.resign_prices(p['pid'], resigning[p['pid']], export, sid, values)
         name = f"{p['firstName']} {p['lastName']}"
+        team = teams.get(resigning[p['pid']], '?')
+        tag = ' 🧢 CAP' if is_cap(p) else ''
         info = last.get(p['pid'])
+        ovr = p['ratings'][-1]['ovr'] if p.get('ratings') else '?'
+        if t is None:
+            caps.append(f"**{name}**{tag} ({team}, {ovr} OVR): asks ${prices['main'][0] / 1000:g}M")
+            continue
         if enabled(sid) and info:
-            line = (f"**{name}** ({teams.get(resigning[p['pid']], '?')}, {TEAM_NAME[t]}): "
+            line = (f"**{name}**{tag} ({team}, {TEAM_NAME[t]}): "
                     f"${info['before'] / 1000:g}M → **${info['after'] / 1000:g}M**")
             if info['supermax']:
                 line += ' ⭐ SUPERMAX $45M'
                 supers.append(name)
         else:
-            line = (f"**{name}** ({teams.get(resigning[p['pid']], '?')}, {TEAM_NAME[t]}): "
+            line = (f"**{name}**{tag} ({team}, {TEAM_NAME[t]}): "
                     f"${prices['main'][0] / 1000:g}M now (multiplier is off)")
         lines.append(line)
     for i in range(0, len(lines), 10):
-        embed.add_field(name='​', value='\n'.join(lines[i:i + 10])[:1024], inline=False)
+        embed.add_field(name='All-League' if i == 0 else '\u200b', value='\n'.join(lines[i:i + 10])[:1024], inline=False)
+    for i in range(0, len(caps), 10):
+        embed.add_field(name='Expiring CAPs' if i == 0 else '\u200b', value='\n'.join(caps[i:i + 10])[:1024], inline=False)
     if supers:
         embed.add_field(name='Supermax — mods', value=(
             ', '.join(supers) + f" qualify for ${SUPERMAX / 1000:g}M. The bot asks ${ga['maxContract'] / 1000:g}M; "
