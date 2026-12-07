@@ -222,7 +222,7 @@ modScreen = {
     'gymratflag [number]': 'Set which flag number marks gym rats (double GOTD ups) (mod)',
     'longevity [force]': 'Longevity merchants (blue flag, 35 or younger): ratings that dropped more than 2 in progs are set back. Run right after progs, before -ups (mod)',
     'longevityflag [number]': 'Set which flag number is the blue longevity flag (mod)',
-    'refusals [season] [team]': 'Players who declined their team\'s re-sign offer in -runresign',
+    'refusals [team]': 'Players who refuse to re-sign with their team (BBGM\'s "Refuses!"). -refusals declined: offers declined in -runresign',
     'bp [team]': 'GM BP for every team (or one team\'s breakdown): base 6, playoff/ROTY/bottom-3 results and payroll penalties',
     'applyt1 marketing [team]': 'GM BP team marketing Tier 1: 15% off re-signed players (mod)',
     'applyt2 marketing [team]': 'Tier 2: 10% off re-signed players under $37.5M (mod)',

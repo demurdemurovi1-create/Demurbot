@@ -1,41 +1,126 @@
-"""-refusals [season] [team]: players who declined their team's re-sign offer in -runresign.
+"""-refusals [team]: players who refuse to re-sign with their team (BBGM's "Refuses!").
 
--runresign saves every declined offer in serversList[serverId]['refusals'][season].
+Recreates BBGM's moodInfo.ts decision for every re-sign negotiation in the export:
+  probWilling = 1 / (1 + exp(-0.7 * sumAndStuff)), sumAndStuff = mood components - 0.5 - value penalty
+  (- 3 for AI teams); rand = frac(sin(seed) * 10000), seed = tid + pid + number of stat rows
+  + last OVR + minutes in the last stat row; the player refuses when rand >= probWilling.
+Rookies (drafted this season) never refuse, and neither do rookie-contract players when the league
+has "rookies can refuse" off, or anyone when "players refuse to negotiate" is off.
+Mood components come from the bot's port of BBGM's moodComponents (player_commands).
+
+-refusals declined [season] [team]: offers declined in -runresign (saved by -runresign).
 """
+import math
+
 import discord
 
 import shared_info
 
 serversList = shared_info.serversList
 
+PHASE_DRAFT = 5
+PHASE_RESIGN = 7
+MAX_RESIGNING_VALUE_DIFF = 4
 
-async def process_text(text, message):
-    sid = str(message.guild.id)
-    export = shared_info.serverExports.get(sid)
-    season = export['gameAttributes']['season'] if export else None
+
+def _rand(seed):
+    x = math.sin(seed) * 10000
+    return x - math.floor(x)
+
+
+def decision(p, team, export):
+    """(refuses?, probability willing, mood sum) for player p re-signing with team."""
+    import player_commands
+    ga = export['gameAttributes']
+    season, phase = ga['season'], ga['phase']
+    if not ga.get('playersRefuseToNegotiate', True):
+        return False, 1.0, None
+    if PHASE_DRAFT <= phase <= PHASE_RESIGN and p.get('draft', {}).get('year') == season:
+        return False, 1.0, None                       # rookie
+    comps = player_commands._compute_mood_components(p, team, export)
+    total = sum(comps.values())
+    if comps.get('rookieContract', 0) > 0 and not ga.get('rookiesCanRefuse', True):
+        return False, 1.0, total
+    s = total - 0.5
+    value_diff = (p.get('value', 65) - 65) / 2
+    if phase == PHASE_RESIGN and value_diff > MAX_RESIGNING_VALUE_DIFF:
+        value_diff = MAX_RESIGNING_VALUE_DIFF
+    s -= math.sqrt(value_diff) if value_diff > 0 else value_diff
+    if team['tid'] not in (ga.get('userTids') or []):
+        s -= 3
+    prob = 1 / (1 + math.exp(-0.7 * s))
+    stats = p.get('stats') or []
+    seed = team['tid'] + p['pid'] + len(stats) + p['ratings'][-1]['ovr'] + ((stats[-1].get('min') or 0) if stats else 0)
+    return not (_rand(seed) < prob), prob, total
+
+
+async def _declined(text, message, sid, export):
+    season = export['gameAttributes']['season']
     team = None
-    for w in text[1:]:
+    for w in text[2:]:
         if w.isdigit() and len(w) == 4:
             season = int(w)
         else:
             team = w.upper()
-    data = serversList[sid].get('refusals', {})
-    rows = data.get(str(season), [])
+    rows = serversList[sid].get('refusals', {}).get(str(season), [])
     if team:
         rows = [r for r in rows if r.get('abbrev', '').upper() == team]
-    title = f"{season} re-sign refusals" + (f" — {team}" if team else '')
-    if not rows:
-        seasons = ', '.join(sorted(data.keys())) or 'none yet'
-        await message.channel.send(embed=discord.Embed(
-            title=title, description='Nobody has declined a re-sign offer' + (f' from {team}' if team else '') +
-            f" this season.\nSeasons with saved refusals: {seasons}.\n"
-            "(Only refusals from -runresign after this update are saved.)"))
+    lines = [f"**{r['name']}** ({r['abbrev']}, {r.get('ovr', '?')} OVR) — declined ${r['amount']}M/{r['years']} yrs "
+             f"({r['chance']}% chance)" for r in sorted(rows, key=lambda r: r.get('abbrev', ''))]
+    await message.channel.send(embed=discord.Embed(
+        title=f"{season} offers declined in -runresign" + (f" — {team}" if team else ''),
+        description='\n'.join(lines) or 'None saved.'))
+
+
+async def process_text(text, message):
+    sid = str(message.guild.id)
+    export = shared_info.serverExports[sid]
+    if len(text) > 1 and text[1].lower() == 'declined':
+        await _declined(text, message, sid, export)
         return
-    rows = sorted(rows, key=lambda r: (r.get('abbrev', ''), -r.get('ovr', 0)))
-    lines = [f"**{r['name']}** ({r['abbrev']}, {r.get('ovr', '?')} OVR, {r.get('age', '?')}) — declined "
-             f"${r['amount']}M/{r['years']} yr{'s' if r['years'] != 1 else ''} ({r['chance']}% chance)" for r in rows]
+    ga = export['gameAttributes']
+    season = ga['season']
+    only = text[1].upper() if len(text) > 1 else None
+    teams = {t['tid']: t for t in export['teams']}
+    byPid = {p['pid']: p for p in export['players']}
+
+    if ga['phase'] != PHASE_RESIGN:
+        await message.channel.send(embed=discord.Embed(
+            title='Re-sign refusals', description='The export has to be in the re-sign phase.'))
+        return
+
+    rows = []
+    for n in export.get('negotiations', []):
+        if not n.get('resigning'):
+            continue
+        p, t = byPid.get(n['pid']), teams.get(n['tid'])
+        if p is None or t is None or not p.get('ratings'):
+            continue
+        if only and t['abbrev'].upper() != only:
+            continue
+        try:
+            refuses, prob, mood = decision(p, t, export)
+        except Exception as e:
+            print(f"refusal check failed for {p['pid']}: {e}")
+            continue
+        if refuses:
+            rows.append((t['abbrev'], p, prob, mood))
+
+    if not rows:
+        await message.channel.send(embed=discord.Embed(
+            title=f"{season} re-sign refusals" + (f" — {only}" if only else ''),
+            description='Nobody refuses to re-sign.'))
+        return
+    rows.sort(key=lambda r: (r[0], -r[1]['ratings'][-1]['ovr']))
+    lines = []
+    for abbrev, p, prob, mood in rows:
+        r = p['ratings'][-1]
+        traits = ''.join(p.get('moodTraits') or [])
+        lines.append(f"**{p['firstName']} {p['lastName']}** ({abbrev}, {r['ovr']}/{r['pot']}, "
+                     f"{season - p['born']['year']}) — mood {round(mood) if mood is not None else '?'}"
+                     f"{' ' + traits if traits else ''}, {round(prob * 100)}% willing")
     for i in range(0, len(lines), 20):
         await message.channel.send(embed=discord.Embed(
-            title=title + (' (cont.)' if i else ''),
-            description=(f"{len(rows)} player(s) refused to re-sign. They become free agents.\n\n" if i == 0 else '')
+            title=f"{season} re-sign refusals" + (f" — {only}" if only else '') + (' (cont.)' if i else ''),
+            description=(f"{len(rows)} player(s) refuse to re-sign with their team (BBGM's \"Refuses!\").\n\n" if i == 0 else '')
             + '\n'.join(lines[i:i + 20])))
