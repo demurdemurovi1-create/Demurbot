@@ -35,6 +35,8 @@ commandsRaw = {
     'linkplayer': 'ups',
     'unlinkplayer': 'ups',
     'playerlinks': 'ups',
+    'flags': 'ups',
+    'gymratflag': 'ups',
     'collect': 'franchise',
     'arena': 'franchise',
     'ticketprice': 'franchise',

@@ -5,6 +5,8 @@
   -linkplayer @user Player Name   link a Discord user to the BBGM player they play (mods)
   -unlinkplayer @user              remove a link (mods)
   -playerlinks                     list links
+  -flags                           which BBGM watch-list flag numbers are in use, with example players
+  -gymratflag N                    set the flag number that marks gym rats (mods)
 
 Who gets ups: players on BBGM's watch list (the star icon).
 Player ups = base (by OVR) + award ups + regression ups + the player's own GOTD ups.
@@ -13,6 +15,8 @@ Player ups = base (by OVR) + award ups + regression ups + the player's own GOTD 
   Awards (last season), 1 up each: MVP, any All-League team, DPOY, 1st Team All-Defensive,
     All-Star, Finals MVP, championship, 6MOY, MIP, ROY, All-Rookie (1st) team, each stat title
   Regression: +1 per OVR lost in progs, unless the player is 30+
+Gym rats (players with the green flag in BBGM) get double GOTD ups. BBGM stores flags as numbers,
+so a mod picks which number is green once with -gymratflag N (-flags shows the numbers in use).
 Team ups = the GM's GOTD ups.
 GOTD: a GOTD leaderboard user who is a GM gives ups to their team; a user linked to (or named
 after) a BBGM player gives ups to that player. Someone can be both.
@@ -76,8 +80,11 @@ def rating_for(p, season):
     return None
 
 
-def player_ups(p, season, gotd=0):
-    """Returns dict with the breakdown, or None if the player has no ratings this season."""
+def player_ups(p, season, gotd=0, gymrat=False):
+    """Returns dict with the breakdown, or None if the player has no ratings this season.
+    Gym rats get double GOTD ups."""
+    if gymrat:
+        gotd *= 2
     cur = rating_for(p, season)
     if cur is None:
         return None
@@ -93,12 +100,21 @@ def player_ups(p, season, gotd=0):
     share = kept_share(ovr)
     total = math.ceil(subtotal * share - 1e-9) if share < 1 else subtotal
     return {'ovr': ovr, 'prev': prev['ovr'] if prev else None, 'age': age, 'base': base, 'awards': awards,
-            'regress': regress, 'gotd': gotd, 'subtotal': subtotal, 'share': share, 'total': total}
+            'regress': regress, 'gotd': gotd, 'gymrat': gymrat, 'subtotal': subtotal, 'share': share, 'total': total}
 
 
 def watched(p):
     w = p.get('watch')
     return bool(w) and w is not False
+
+
+def gymrat_flag(sid):
+    return serversList.get(str(sid), {}).get('gymratflag')
+
+
+def is_gymrat(p, sid):
+    f = gymrat_flag(sid)
+    return f is not None and watched(p) and str(p.get('watch')) == str(f)
 
 
 # ------------------------------------------------------------------ GOTD
@@ -205,6 +221,33 @@ async def process_text(text, message):
         await message.channel.send(f"Linked <@{uid}> → **{match[0]['firstName']} {match[0]['lastName']}**.")
         return
 
+    if cmd == 'flags':
+        counts = {}
+        for p in players:
+            if watched(p):
+                counts.setdefault(str(p['watch']), []).append(f"{p['firstName']} {p['lastName']}")
+        cur = gymrat_flag(sid)
+        lines = [f"**Flag {v}**{' 🏋️ gym rats' if cur is not None and str(cur) == v else ''}: {len(names)} players — "
+                 + ', '.join(names[:5]) + (' …' if len(names) > 5 else '') for v, names in sorted(counts.items())]
+        await _send(message.channel, 'Watch-list flags', lines,
+                    desc='BBGM saves each flag color as a number. Find the number whose players have the green flag, '
+                         'then a mod runs `-gymratflag [number]`.')
+        return
+
+    if cmd == 'gymratflag':
+        if len(text) < 2:
+            await message.channel.send(f"Gym rat flag is {gymrat_flag(sid) if gymrat_flag(sid) is not None else 'not set'}. "
+                                       f"Set it with `-gymratflag [number]` (see `-flags`).")
+            return
+        if not isMod:
+            await message.channel.send('Only mods can set the gym rat flag.')
+            return
+        serversList[sid]['gymratflag'] = text[1]
+        import basics
+        await basics.save_db(serversList)
+        await message.channel.send(f"Gym rats = players with flag **{text[1]}**. They get double GOTD ups in `-ups`.")
+        return
+
     if cmd == 'playerlinks':
         lines = [f"<@{u}> → {byPid[pid]['firstName']} {byPid[pid]['lastName']}" for u, pid in _links(sid).items() if pid in byPid]
         await _send(message.channel, 'Player links', lines, desc='Discord users linked to the BBGM player they play.')
@@ -249,7 +292,7 @@ async def process_text(text, message):
             if p['pid'] in playerGotd:
                 notWatched.append(f"{p['firstName']} {p['lastName']} ({playerGotd[p['pid']]} GOTD)")
             continue
-        u = player_ups(p, season, playerGotd.get(p['pid'], 0))
+        u = player_ups(p, season, playerGotd.get(p['pid'], 0), is_gymrat(p, sid))
         if u is None:
             continue
         rows.append((p, u))
@@ -265,12 +308,12 @@ async def process_text(text, message):
         if u['regress']:
             parts.append(f"regression {u['regress']} ({u['prev']}→{u['ovr']})")
         if u['gotd']:
-            parts.append(f"GOTD {u['gotd']}")
+            parts.append(f"GOTD {u['gotd'] // 2}×2" if u['gymrat'] else f"GOTD {u['gotd']}")
         calc = ' + '.join(parts) or '0'
         if u['share'] < 1:
             calc += f" = {u['subtotal']} × {int(u['share'] * 100)}%"
         abbrev = teams[p['tid']]['abbrev'] if p['tid'] in teams else 'FA'
-        lines.append(f"**{p['firstName']} {p['lastName']}** ({abbrev}, {u['ovr']} OVR, {u['age']}): "
+        lines.append(f"**{p['firstName']} {p['lastName']}**{' 🏋️' if u['gymrat'] else ''} ({abbrev}, {u['ovr']} OVR, {u['age']}): "
                      f"**{u['total']} ups** — {calc}")
     try:
         await progress.delete()
@@ -280,6 +323,8 @@ async def process_text(text, message):
     desc = (f"{season} · awards from {season - 1} · watch-list players only\n"
             + (f"GOTD from [this leaderboard]({gotdMsg.jump_url})" if gotdMsg else
                f"⚠️ No GOTD leaderboard found in {channel.mention} — run `/summary` there first. GOTD counted as 0."))
+    if gymrat_flag(sid) is None:
+        desc += '\n⚠️ Gym rat flag not set, so nobody gets double GOTD. Mods: `-flags`, then `-gymratflag [number]`.'
     if not any(rating_for(p, season) for p in players[:50]):
         desc += '\n⚠️ No ratings for this season yet — run this right after progs.'
     await _send(message.channel, 'Player ups', lines, desc=desc)

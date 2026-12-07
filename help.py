@@ -217,6 +217,8 @@ modScreen = {
     'multiplier [on/off]': 'All-League re-sign salaries: 1st Team x1.5 (min $30M), 2nd x1.25 (min $20M), 3rd min $10M, max $40M, supermax $45M flagged. Lists who it affects; on/off is mod only',
     'ups [#channel] [team]': 'Upgrade points for watch-list players (run right after progs). Reads the latest GOTD /summary leaderboard in the channel',
     'linkplayer @user Player Name': 'Link a Discord user to the BBGM player they play, for GOTD ups (mod). -unlinkplayer, -playerlinks',
+    'flags': 'Which BBGM watch-list flag numbers are in use, with example players',
+    'gymratflag [number]': 'Set which flag number marks gym rats (double GOTD ups) (mod)',
     'bp [team]': 'GM BP for every team (or one team\'s breakdown): base 6, playoff/ROTY/bottom-3 results and payroll penalties',
     'applyt1 marketing [team]': 'GM BP team marketing Tier 1: 15% off re-signed players (mod)',
     'applyt2 marketing [team]': 'Tier 2: 10% off re-signed players under $37.5M (mod)',
