@@ -1225,6 +1225,12 @@ async def resign_prices(playerId, teamId, serverExport, serverId, values):
                 price = round(reSignFinal[0] + 0.15*(abs(i - reSignFinal[1]))*reSignFinal[0], -1)
                 if price <= settings['maxContract'] and price >= settings['minContract']:
                     reSignPrices[i] = price
+    # All-League salary rule (-multiplier on/off), applied to the final prices
+    try:
+        import allleague
+        reSignFinal, reSignPrices = allleague.apply_to_prices(serverExport, serverId, playerId, reSignFinal, reSignPrices)
+    except Exception as e:
+        print(f"All-League multiplier failed: {e}")
     reSignPrices['main'] = reSignFinal
     return(reSignPrices)
 
