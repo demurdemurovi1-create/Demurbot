@@ -16,6 +16,7 @@ import franchise
 import bp
 import allleague
 import ups
+import abilities
 
 
 commandsRaw = {
@@ -37,6 +38,8 @@ commandsRaw = {
     'playerlinks': 'ups',
     'flags': 'ups',
     'gymratflag': 'ups',
+    'longevity': 'abilities',
+    'longevityflag': 'abilities',
     'collect': 'franchise',
     'arena': 'franchise',
     'ticketprice': 'franchise',
@@ -246,7 +249,8 @@ commandTypes = {
     'franchise': franchise.process_text,
     'bp': bp.process_text,
     'allleague': allleague.process_text,
-    'ups': ups.process_text
+    'ups': ups.process_text,
+    'abilities': abilities.process_text
 }
 commands = {}
 

@@ -227,11 +227,13 @@ async def process_text(text, message):
             if watched(p):
                 counts.setdefault(str(p['watch']), []).append(f"{p['firstName']} {p['lastName']}")
         cur = gymrat_flag(sid)
-        lines = [f"**Flag {v}**{' 🏋️ gym rats' if cur is not None and str(cur) == v else ''}: {len(names)} players — "
+        lon = serversList[sid].get('longevityflag')
+        lines = [f"**Flag {v}**{' 🏋️ gym rats' if cur is not None and str(cur) == v else ''}"
+                 f"{' ⏳ longevity' if lon is not None and str(lon) == v else ''}: {len(names)} players — "
                  + ', '.join(names[:5]) + (' …' if len(names) > 5 else '') for v, names in sorted(counts.items())]
         await _send(message.channel, 'Watch-list flags', lines,
                     desc='BBGM saves each flag color as a number. Find the number whose players have the green flag, '
-                         'then a mod runs `-gymratflag [number]`.')
+                         'then a mod runs `-gymratflag [number]`. Same for blue: `-longevityflag [number]`.')
         return
 
     if cmd == 'gymratflag':
