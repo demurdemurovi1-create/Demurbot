@@ -15,6 +15,7 @@ import coaches
 import franchise
 import bp
 import allleague
+import ups
 
 
 commandsRaw = {
@@ -30,6 +31,10 @@ commandsRaw = {
     'franchise': 'franchise',
     'bp': 'bp',
     'multiplier': 'allleague',
+    'ups': 'ups',
+    'linkplayer': 'ups',
+    'unlinkplayer': 'ups',
+    'playerlinks': 'ups',
     'collect': 'franchise',
     'arena': 'franchise',
     'ticketprice': 'franchise',
@@ -238,7 +243,8 @@ commandTypes = {
     'coaches': coaches.process_text,
     'franchise': franchise.process_text,
     'bp': bp.process_text,
-    'allleague': allleague.process_text
+    'allleague': allleague.process_text,
+    'ups': ups.process_text
 }
 commands = {}
 
