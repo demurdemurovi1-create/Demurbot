@@ -5,7 +5,9 @@ Recreates BBGM's moodInfo.ts decision for every re-sign negotiation in the expor
   (- 3 for AI teams); rand = frac(sin(seed) * 10000), seed = tid + pid + number of stat rows
   + last OVR + minutes in the last stat row; the player refuses when rand >= probWilling.
 Rookies (drafted this season) never refuse, and neither do rookie-contract players when the league
-has "rookies can refuse" off, or anyone when "players refuse to negotiate" is off.
+has "rookies can refuse" off, or anyone when "players refuse to negotiate" is off. Players with
+expiring contracts are free agents (tid -1) during re-signings, so like BBGM: anyone asking for the
+minimum contract never refuses, and days spent as a free agent (max 30) add willingness (+1 per 3 days).
 Mood components come from the bot's port of BBGM's moodComponents (player_commands).
 
 -refusals declined [season] [team]: offers declined in -runresign (saved by -runresign).
@@ -37,11 +39,18 @@ def decision(p, team, export):
         return False, 1.0, None
     if PHASE_DRAFT <= phase <= PHASE_RESIGN and p.get('draft', {}).get('year') == season:
         return False, 1.0, None                       # rookie
+    free_agent = p.get('tid') == -1          # expiring players are free agents during re-signings
+    cd = p.get('contractDemand')
+    ask = cd['amount'] if isinstance(cd, dict) and cd.get('amount') else p.get('contract', {}).get('amount')
+    if free_agent and ask is not None and ask <= ga.get('minContract', 0):
+        return False, 1.0, None                       # minimum-contract asks never refuse
     comps = player_commands._compute_mood_components(p, team, export)
     total = sum(comps.values())
     if comps.get('rookieContract', 0) > 0 and not ga.get('rookiesCanRefuse', True):
         return False, 1.0, total
     s = total - 0.5
+    if free_agent:
+        s += max(0, min(30, p.get('numDaysFreeAgent', 0) or 0)) / 3
     value_diff = (p.get('value', 65) - 65) / 2
     if phase == PHASE_RESIGN and value_diff > MAX_RESIGNING_VALUE_DIFF:
         value_diff = MAX_RESIGNING_VALUE_DIFF
