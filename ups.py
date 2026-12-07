@@ -7,6 +7,8 @@
   -playerlinks                     list links
   -flags                           which BBGM watch-list flag numbers are in use, with example players
   -gymratflag N                    set the flag number that marks gym rats (mods)
+  -twinsflag N                     set the flag number that marks twins (mods). A user can be linked to
+                                   2 twins; each gets the user's full GOTD ups.
 
 Who gets ups: players on BBGM's watch list (the star icon).
 Player ups = base (by OVR) + award ups + regression ups + the player's own GOTD ups.
@@ -153,19 +155,56 @@ async def _member_names(guild, uid):
 
 def _match_player(names, players):
     """BBGM player whose full name appears in one of the user's names (longest match wins)."""
-    best = None
+    found = _match_all(names, players)
+    return max(found, key=lambda pf: len(pf[1]))[0] if found else None
+
+
+def _match_all(names, players):
+    """Every (player, name) whose full name appears in one of the user's names."""
+    found = {}
     for n in names:
         low = n.lower()
         for p in players:
             full = f"{p.get('firstName', '')} {p.get('lastName', '')}".strip().lower()
-            if len(full) >= 5 and full in low and (best is None or len(full) > len(best[1])):
-                best = (p, full)
-    return best[0] if best else None
+            if len(full) >= 5 and full in low:
+                found[p['pid']] = (p, full)
+    return list(found.values())
+
+
+def auto_pids(names, players, sid):
+    """Players a GOTD user plays, matched by name. Twins (both with the twins flag) give 2."""
+    found = _match_all(names, players)
+    if not found:
+        return []
+    twins = [p for p, _ in found if is_twins(p, sid)]
+    if len(twins) >= 2:
+        return [p['pid'] for p in twins[:MAX_TWINS]]
+    return [max(found, key=lambda pf: len(pf[1]))[0]['pid']]
 
 
 # ------------------------------------------------------------------ commands
+MAX_TWINS = 2
+
+
+def twins_flag(sid):
+    return serversList.get(str(sid), {}).get('twinsflag')
+
+
+def is_twins(p, sid):
+    f = twins_flag(sid)
+    return f is not None and watched(p) and str(p.get('watch')) == str(f)
+
+
 def _links(sid):
     return serversList[sid].setdefault('playerlinks', {})
+
+
+def linked_pids(sid, uid):
+    """Players linked to a user, as a list (old saves stored a single pid)."""
+    v = _links(sid).get(uid)
+    if v is None:
+        return []
+    return list(v) if isinstance(v, list) else [v]
 
 
 def _user_id(word):
@@ -204,21 +243,56 @@ async def process_text(text, message):
         if uid is None:
             await message.channel.send('Format: `-linkplayer @user Player Name` or `-unlinkplayer @user`')
             return
-        if cmd == 'unlinkplayer':
-            _links(sid).pop(uid, None)
-            import basics
-            await basics.save_db(serversList)
-            await message.channel.send(f"Unlinked <@{uid}>.")
-            return
+        import basics
         name = ' '.join(text[2:]).lower()
+        if cmd == 'unlinkplayer':
+            if name:
+                keep = [pid for pid in linked_pids(sid, uid)
+                        if pid not in byPid or f"{byPid[pid]['firstName']} {byPid[pid]['lastName']}".lower() != name]
+                if keep:
+                    _links(sid)[uid] = keep
+                else:
+                    _links(sid).pop(uid, None)
+            else:
+                _links(sid).pop(uid, None)
+            await basics.save_db(serversList)
+            await message.channel.send(f"Unlinked <@{uid}>" + (f" from {' '.join(text[2:])}." if name else '.'))
+            return
         match = [p for p in players if f"{p['firstName']} {p['lastName']}".lower() == name]
         if not match:
             await message.channel.send(f"No active player named `{' '.join(text[2:])}`.")
             return
-        _links(sid)[uid] = match[0]['pid']
+        new = match[0]
+        current = [byPid[pid] for pid in linked_pids(sid, uid) if pid in byPid and pid != new['pid']]
+        if current and is_twins(new, sid) and all(is_twins(p, sid) for p in current) and len(current) < MAX_TWINS:
+            pids = [p['pid'] for p in current] + [new['pid']]
+            note = ' (twins: both get full GOTD ups)'
+        else:
+            pids = [new['pid']]
+            note = ''
+            if current:
+                why = (f"a user can have at most {MAX_TWINS} twins" if len(current) >= MAX_TWINS
+                       else 'only twins-flag players can share a user')
+                note = (' (replaced ' + ', '.join(f"{p['firstName']} {p['lastName']}" for p in current) + f" — {why})")
+        _links(sid)[uid] = pids
+        await basics.save_db(serversList)
+        names_ = ' + '.join(f"**{byPid[pid]['firstName']} {byPid[pid]['lastName']}**" for pid in pids)
+        await message.channel.send(f"Linked <@{uid}> → {names_}{note}.")
+        return
+
+    if cmd == 'twinsflag':
+        if len(text) < 2:
+            await message.channel.send(f"Twins flag is {twins_flag(sid) if twins_flag(sid) is not None else 'not set'}. "
+                                       f"Set it with `-twinsflag [number]` (see `-flags`).")
+            return
+        if not isMod:
+            await message.channel.send('Only mods can set the twins flag.')
+            return
+        serversList[sid]['twinsflag'] = text[1]
         import basics
         await basics.save_db(serversList)
-        await message.channel.send(f"Linked <@{uid}> → **{match[0]['firstName']} {match[0]['lastName']}**.")
+        await message.channel.send(f"Twins = players with flag **{text[1]}**. A user can be linked to 2 twins, "
+                                   f"and each gets the user's full GOTD ups.")
         return
 
     if cmd == 'flags':
@@ -228,12 +302,14 @@ async def process_text(text, message):
                 counts.setdefault(str(p['watch']), []).append(f"{p['firstName']} {p['lastName']}")
         cur = gymrat_flag(sid)
         lon = serversList[sid].get('longevityflag')
+        tw = twins_flag(sid)
         lines = [f"**Flag {v}**{' 🏋️ gym rats' if cur is not None and str(cur) == v else ''}"
-                 f"{' ⏳ longevity' if lon is not None and str(lon) == v else ''}: {len(names)} players — "
+                 f"{' ⏳ longevity' if lon is not None and str(lon) == v else ''}"
+                 f"{' 👯 twins' if tw is not None and str(tw) == v else ''}: {len(names)} players — "
                  + ', '.join(names[:5]) + (' …' if len(names) > 5 else '') for v, names in sorted(counts.items())]
         await _send(message.channel, 'Watch-list flags', lines,
                     desc='BBGM saves each flag color as a number. Find the number whose players have the green flag, '
-                         'then a mod runs `-gymratflag [number]`. Same for blue: `-longevityflag [number]`.')
+                         'then a mod runs `-gymratflag [number]`. Same for blue: `-longevityflag [number]`, and twins: `-twinsflag [number]`.')
         return
 
     if cmd == 'gymratflag':
@@ -251,7 +327,12 @@ async def process_text(text, message):
         return
 
     if cmd == 'playerlinks':
-        lines = [f"<@{u}> → {byPid[pid]['firstName']} {byPid[pid]['lastName']}" for u, pid in _links(sid).items() if pid in byPid]
+        lines = []
+        for u in _links(sid):
+            ps_ = [byPid[pid] for pid in linked_pids(sid, u) if pid in byPid]
+            if ps_:
+                lines.append(f"<@{u}> → " + ' + '.join(f"{p['firstName']} {p['lastName']}" + (' 👯' if is_twins(p, sid) else '')
+                                                      for p in ps_))
         await _send(message.channel, 'Player links', lines, desc='Discord users linked to the BBGM player they play.')
         return
 
@@ -275,12 +356,9 @@ async def process_text(text, message):
         if uid in teamlist:
             teamGotd[teamlist[uid]] = teamGotd.get(teamlist[uid], 0) + n
             used = True
-        pid = links.get(uid)
-        if pid is None:
-            p = _match_player(await _member_names(message.guild, uid), players)
-            pid = p['pid'] if p else None
-        if pid is not None:
-            playerGotd[pid] = playerGotd.get(pid, 0) + n
+        pids = linked_pids(sid, uid) or auto_pids(await _member_names(message.guild, uid), players, sid)
+        for pid in pids:
+            playerGotd[pid] = playerGotd.get(pid, 0) + n      # twins: each gets the full amount
             used = True
         if not used:
             unmatched.append(f"<@{uid}> ({n})")
@@ -315,7 +393,7 @@ async def process_text(text, message):
         if u['share'] < 1:
             calc += f" = {u['subtotal']} × {int(u['share'] * 100)}%"
         abbrev = teams[p['tid']]['abbrev'] if p['tid'] in teams else 'FA'
-        lines.append(f"**{p['firstName']} {p['lastName']}**{' 🏋️' if u['gymrat'] else ''} ({abbrev}, {u['ovr']} OVR, {u['age']}): "
+        lines.append(f"**{p['firstName']} {p['lastName']}**{' 🏋️' if u['gymrat'] else ''}{' 👯' if is_twins(p, sid) else ''} ({abbrev}, {u['ovr']} OVR, {u['age']}): "
                      f"**{u['total']} ups** — {calc}")
     try:
         await progress.delete()

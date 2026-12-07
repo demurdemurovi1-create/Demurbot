@@ -38,6 +38,7 @@ commandsRaw = {
     'playerlinks': 'ups',
     'flags': 'ups',
     'gymratflag': 'ups',
+    'twinsflag': 'ups',
     'longevity': 'abilities',
     'longevityflag': 'abilities',
     'collect': 'franchise',
