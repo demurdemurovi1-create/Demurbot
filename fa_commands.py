@@ -1967,6 +1967,19 @@ async def runresign(embed, text, commandInfo):
                                                 print(e)
                                     transChannel = shared_info.bot.get_channel(int(str(serversList[str(commandInfo['serverId'])]['fachannel']).replace('<#', '').replace('>', '')))
                                     await transChannel.send(textToSend)
+                                    # remember the refusal for -refusals
+                                    try:
+                                        refusals = serversList[str(commandInfo['serverId'])].setdefault('refusals', {})
+                                        seasonList = refusals.setdefault(str(season), [])
+                                        seasonList[:] = [r for r in seasonList if r.get('pid') != p['pid']]
+                                        seasonList.append({
+                                            'pid': p['pid'], 'name': p['firstName'] + ' ' + p['lastName'],
+                                            'tid': team['tid'], 'abbrev': team['abbrev'],
+                                            'amount': t['amount'], 'years': t['years'],
+                                            'chance': round(probability * 100, 2),
+                                            'ovr': p['ratings'][-1]['ovr'], 'age': season - p['born']['year']})
+                                    except Exception as e:
+                                        print(f"could not record refusal: {e}")
 
                                 if accepted:
                                     #re-signing festivities
@@ -2018,7 +2031,8 @@ async def runresign(embed, text, commandInfo):
                 await transChannel.send(finalText)
         path_to_file = data_path(f'exports/{commandInfo["serverId"]}-export.json')
         await basics.save_db(export, path_to_file)
-        embed.add_field(name='Complete', value='Re-Signings run. Run -updateexport to get a new link.')
+        await basics.save_db(serversList)
+        embed.add_field(name='Complete', value='Re-Signings run. Run -updateexport to get a new link. `-refusals` lists who declined.')
     else:
         print("could not")
         embed.add_field(name='Could Not Run Re-Signings', value='Make sure your export is in the re-signings phase, and that you have mod permissions.')
