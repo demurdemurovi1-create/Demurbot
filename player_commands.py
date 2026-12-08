@@ -3073,7 +3073,12 @@ def _compute_mood_components(p, target_team, export):
 
     n_with = sum(1 for r in (p.get('stats') or []) if r.get('tid') == target_team['tid'])
     comp['loyalty'] = n_with / 8
-    if p.get('tid') == target_team['tid']:
+    wants_to_resign = p.get('tid') == target_team['tid']
+    if not wants_to_resign and p.get('tid') == -1 and ga.get('phase') == 7:
+        # re-sign phase: expiring players are free agents negotiating with their team
+        wants_to_resign = any(n.get('pid') == p['pid'] and n.get('tid') == target_team['tid']
+                              for n in export.get('negotiations', []))
+    if wants_to_resign:
         comp['loyalty'] += 2
 
     n_traded = None
