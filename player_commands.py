@@ -2940,6 +2940,12 @@ _MOOD_TRAIT_LABELS = {
 }
 
 
+def _latest_contract_type(p):
+    """New BBGM exports (player['contracts'] list) mark rookie deals with type 'rookie'."""
+    live = [c for c in (p.get('contracts') or []) if 'endedEarly' not in c and c.get('amounts')]
+    return live[-1].get('type') if live else None
+
+
 _MIN_FRACTION_CACHE = {}
 
 
@@ -3081,7 +3087,7 @@ def _compute_mood_components(p, target_team, export):
     comp['trades'] = min(0, -(n_traded - 5) / 4)
 
     contract = p.get('contract') or {}
-    if contract.get('rookie') or contract.get('rookieResign'):
+    if contract.get('rookie') or contract.get('rookieResign') or _latest_contract_type(p) in ('rookie', 'rookieResign'):
         comp['rookieContract'] = 8
 
     rel_pids = {r.get('pid') for r in (p.get('relatives') or []) if r.get('pid') is not None}

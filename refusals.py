@@ -90,7 +90,8 @@ def explain(p, team, export):
     stats = p.get('stats') or []
     lines.append(f"tid in export: {p.get('tid')} · negotiating with: {team['abbrev']} (tid {team['tid']})")
     lines.append(f"contract: {p.get('contract')} · contractDemand: {cd} · minContract: {ga.get('minContract')}")
-    lines.append(f"numDaysFreeAgent: {p.get('numDaysFreeAgent')} · value: {p.get('value')} · draft year: {p.get('draft', {}).get('year')}")
+    lines.append(f"numDaysFreeAgent: {p.get('numDaysFreeAgent')} · value: {p.get('value')} · draft: {p.get('draft', {}).get('year')} "
+                 f"round {p.get('draft', {}).get('round')} · latest contract type: {player_commands._latest_contract_type(p)}")
     lines.append(f"userTids: {ga.get('userTids')} · team is user team: {team['tid'] in (ga.get('userTids') or [])}")
     lines.append(f"playersRefuseToNegotiate: {ga.get('playersRefuseToNegotiate', 'missing')} · rookiesCanRefuse: "
                  f"{ga.get('rookiesCanRefuse', 'missing')} · difficulty: {ga.get('difficulty')}")
