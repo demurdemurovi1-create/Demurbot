@@ -2940,13 +2940,55 @@ _MOOD_TRAIT_LABELS = {
 }
 
 
+_MIN_FRACTION_CACHE = {}
+
+
+def _min_fraction_diffs(export):
+    """Port of BBGM's getMinFractionDiff cache: {pid: (stats tid, fraction - bin average)}.
+    Uses each player's first regular-season stats row of the current season with minAvailable > 500,
+    sorts by valueNoPot (high to low), bins of 20. Fewer than 100 qualifying players -> empty."""
+    season = export['gameAttributes'].get('season')
+    key = (id(export), season)
+    if key in _MIN_FRACTION_CACHE:
+        return _MIN_FRACTION_CACHE[key]
+    rows = []
+    for pl in export.get('players', []):
+        chosen = None
+        for st in reversed(pl.get('stats') or []):
+            if st.get('season') == season and not st.get('playoffs'):
+                chosen = st
+        if chosen is None:
+            continue
+        avail = chosen.get('minAvailable')
+        if avail is None or avail <= 500:
+            continue
+        rows.append((pl.get('valueNoPot', 0), pl['pid'], chosen.get('tid'), (chosen.get('min') or 0) / avail))
+    out = {}
+    if len(rows) >= 100:
+        rows.sort(key=lambda r: r[0], reverse=True)
+        for i in range(0, len(rows), 20):
+            b = rows[i:i + 20]
+            avg = sum(r[3] for r in b) / len(b)
+            for r in b:
+                out[r[1]] = (r[2], r[3] - avg)
+    _MIN_FRACTION_CACHE.clear()
+    _MIN_FRACTION_CACHE[key] = out
+    return out
+
+
+def _min_fraction_diff(p, tid, export):
+    v = _min_fraction_diffs(export).get(p['pid'])
+    if v is None or v[0] != tid:
+        return 0.0
+    return v[1]
+
+
 def _compute_mood_components(p, target_team, export):
     """Python port of ZenGM's src/worker/core/player/moodComponents.ts.
 
     Returns a dict of the 9 mood components (each bounded per BBGM rules
     and scaled by trait multipliers). Skips difficulty modulation (not
-    exposed) and the playing-time regression (requires league-wide minute
-    distribution that's heavy to reconstruct — defaults to 0).
+    exposed). Playing time is ported from getMinFractionDiff (needs minAvailable in the export's stats).
     """
     import math
     ga = export['gameAttributes']
@@ -3046,6 +3088,9 @@ def _compute_mood_components(p, target_team, export):
     if rel_pids:
         team_pids = {pp['pid'] for pp in export.get('players', []) if pp.get('tid') == target_team['tid']}
         comp['relatives'] = 2 * len(rel_pids & team_pids)
+
+    # Playing time — port of getMinFractionDiff: share of available minutes vs similarly valued players
+    comp['playingTime'] = 10 * _min_fraction_diff(p, target_team['tid'], export)
 
     # Difficulty modulation — exact port of moodComponents.ts.
     # User-team branch shrinks positives / amplifies negatives as

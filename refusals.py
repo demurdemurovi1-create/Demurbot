@@ -95,6 +95,10 @@ def explain(p, team, export):
     lines.append(f"playersRefuseToNegotiate: {ga.get('playersRefuseToNegotiate', 'missing')} · rookiesCanRefuse: "
                  f"{ga.get('rookiesCanRefuse', 'missing')} · difficulty: {ga.get('difficulty')}")
     comps = player_commands._compute_mood_components(p, team, export)
+    diffs = player_commands._min_fraction_diffs(export)
+    pt = diffs.get(p['pid'])
+    lines.append(f"playing time data: {len(diffs)} qualifying players league-wide"
+                 + (f" · his minutes vs similar players {pt[1]:+.3f} (stats team tid {pt[0]})" if pt else ' · none for him'))
     lines.append('components: ' + ', '.join(f"{k} {v:+.2f}" for k, v in comps.items() if abs(v) > 0.004)
                  + f" · total {sum(comps.values()):+.2f}")
     seedParts = (team['tid'], p['pid'], len(stats), p['ratings'][-1]['ovr'], (stats[-1].get('min') or 0) if stats else 0)
