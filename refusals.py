@@ -81,9 +81,49 @@ async def _declined(text, message, sid, export):
         description='\n'.join(lines) or 'None saved.'))
 
 
+def explain(p, team, export):
+    """Every input to the decision, for -refusals check."""
+    import player_commands
+    ga = export['gameAttributes']
+    lines = []
+    cd = p.get('contractDemand')
+    stats = p.get('stats') or []
+    lines.append(f"tid in export: {p.get('tid')} · negotiating with: {team['abbrev']} (tid {team['tid']})")
+    lines.append(f"contract: {p.get('contract')} · contractDemand: {cd} · minContract: {ga.get('minContract')}")
+    lines.append(f"numDaysFreeAgent: {p.get('numDaysFreeAgent')} · value: {p.get('value')} · draft year: {p.get('draft', {}).get('year')}")
+    lines.append(f"userTids: {ga.get('userTids')} · team is user team: {team['tid'] in (ga.get('userTids') or [])}")
+    lines.append(f"playersRefuseToNegotiate: {ga.get('playersRefuseToNegotiate', 'missing')} · rookiesCanRefuse: "
+                 f"{ga.get('rookiesCanRefuse', 'missing')} · difficulty: {ga.get('difficulty')}")
+    comps = player_commands._compute_mood_components(p, team, export)
+    lines.append('components: ' + ', '.join(f"{k} {v:+.2f}" for k, v in comps.items() if abs(v) > 0.004)
+                 + f" · total {sum(comps.values()):+.2f}")
+    seedParts = (team['tid'], p['pid'], len(stats), p['ratings'][-1]['ovr'], (stats[-1].get('min') or 0) if stats else 0)
+    seed = sum(seedParts)
+    lines.append(f"seed: tid {seedParts[0]} + pid {seedParts[1]} + stat rows {seedParts[2]} + ovr {seedParts[3]} "
+                 f"+ last-row min {seedParts[4]} = {seed} → rand {_rand(seed):.4f}")
+    if stats:
+        last = stats[-1]
+        lines.append(f"last stat row: season {last.get('season')}, playoffs {last.get('playoffs')}, tid {last.get('tid')}, gp {last.get('gp')}")
+    refuses, prob, _ = decision(p, team, export)
+    lines.append(f"**willing chance {prob * 100:.2f}% → {'REFUSES' if refuses else 'negotiates'}**")
+    return lines
+
+
 async def process_text(text, message):
     sid = str(message.guild.id)
     export = shared_info.serverExports[sid]
+    if len(text) > 1 and text[1].lower() == 'check':
+        import basics
+        pid = basics.find_match(' '.join(text[2:]), export, settings=serversList[sid])
+        p = next((x for x in export['players'] if x['pid'] == pid), None)
+        neg = next((n for n in export.get('negotiations', []) if p and n['pid'] == p['pid']), None)
+        if p is None or neg is None:
+            await message.channel.send('That player isn\'t in a re-sign negotiation.')
+            return
+        team = next(t for t in export['teams'] if t['tid'] == neg['tid'])
+        await message.channel.send(embed=discord.Embed(
+            title=f"Refusal check: {p['firstName']} {p['lastName']}", description='\n'.join(explain(p, team, export))[:4000]))
+        return
     if len(text) > 1 and text[1].lower() == 'declined':
         await _declined(text, message, sid, export)
         return
