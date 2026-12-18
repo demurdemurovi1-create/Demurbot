@@ -676,6 +676,8 @@ def picks(embed, t, commandInfo):
                     if team['tid'] == p['originalTid']:
                         abbrev = team['abbrev']
                 line += f" ({abbrev})"
+            import protections
+            line += protections.label(commandInfo['serverId'], p['dpid'])
             if p['round'] == 1:
                 line = '**' + line + '**'
             line += '\n'
@@ -706,6 +708,8 @@ def ownspicks(embed, t, commandInfo):
                 if team['tid'] == p['tid']:
                     abbrev = team['abbrev']
             line += f" {abbrev}"
+            import protections
+            line += protections.label(commandInfo['serverId'], p['dpid'])
             if p['round'] == 1:
                 line = '**' + line + '**'
             line += '\n'

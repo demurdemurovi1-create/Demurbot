@@ -18,6 +18,9 @@ import allleague
 import ups
 import abilities
 import refusals
+import protections
+import veto
+import modonly
 
 
 commandsRaw = {
@@ -43,6 +46,9 @@ commandsRaw = {
     'longevity': 'abilities',
     'longevityflag': 'abilities',
     'refusals': 'refusals',
+    'protections': 'protections',
+    'veto': 'veto',
+    'modonly': 'modonly',
     'collect': 'franchise',
     'arena': 'franchise',
     'ticketprice': 'franchise',
@@ -254,7 +260,10 @@ commandTypes = {
     'allleague': allleague.process_text,
     'ups': ups.process_text,
     'abilities': abilities.process_text,
-    'refusals': refusals.process_text
+    'refusals': refusals.process_text,
+    'protections': protections.process_text,
+    'veto': veto.process_text,
+    'modonly': modonly.process_text
 }
 commands = {}
 

@@ -139,6 +139,8 @@ async def scan_text(text, message):
                                 draftPick = True
                                 pickYear = i
                         if draftPick:
+                            import protections
+                            a, protection = protections.parse(a)
                             pickData = basics.find_pick_info(a, export)
                             if pickData['tid'] == None:
                                 pickData['tid'] = team
@@ -159,11 +161,18 @@ async def scan_text(text, message):
                                             pickTeamText = f" ({abbrev})"
                                         else:
                                             pickTeamText = ''
-                                        tradeData[team].append({
+                                        if protection:
+                                            protText = f" (top {protection} protected)"
+                                        else:
+                                            protText = protections.label(message.guild.id, p['dpid'])
+                                        pickAsset = {
                                             "type": 'draftPick',
-                                            "descrip": f"{p['season']} round {p['round']} pick{pickTeamText}",
+                                            "descrip": f"{p['season']} round {p['round']} pick{pickTeamText}{protText}",
                                             "id": p['dpid']
-                                        })
+                                        }
+                                        if protection:
+                                            pickAsset['protection'] = protection
+                                        tradeData[team].append(pickAsset)
                                     else:
                                         for t in teams:
                                             if t['tid'] == team:

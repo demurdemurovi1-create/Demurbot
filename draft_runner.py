@@ -200,6 +200,12 @@ async def run_draft(text, message):
     if settings['phase'] != 5 and settings['phase'] != 6 and settings['phase'] != -1:
         await message.channel.send('Your export must be in the draft phase to run a draft.')
     else:
+        # resolve any pick protections before the draft starts
+        try:
+            import protections
+            await protections.apply_and_announce(message, export)
+        except Exception as e:
+            print(f"pick protections failed: {e}")
         picks = export['draftPicks']
         season = settings['season']
         if export['gameAttributes']['phase'] == -1:

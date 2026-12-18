@@ -379,6 +379,12 @@ async def load_export_content(text, message):
                     await franchise.auto_collect(message)
                 except Exception as fe:
                     print(f"franchise auto-collect failed: {fe}")
+                # Pick protections: resolve once the draft order is set
+                try:
+                    import protections
+                    await protections.apply_and_announce(message, shared_info.serverExports[str(message.guild.id)])
+                except Exception as pe:
+                    print(f"pick protections failed: {pe}")
                 
                 # AI media reports are posted on demand with -media (mod only),
                 # in whatever channel the mod runs it, not on export load.

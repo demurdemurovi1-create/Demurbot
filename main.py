@@ -321,9 +321,10 @@ async def on_message(message):
                         await safe_send(message.channel, f"Synergy commands are turned off on this server. A mod can turn them back on with {prefix}edit synergy on.")
                         return
 
-                    #check for mod command
+                    #check for mod command (built-in list, plus this server's -modonly locks/unlocks)
                     valid = False
-                    if command in modOnlyCommands:
+                    _srv = serversList.get(str(message.guild.id), {})
+                    if (command in modOnlyCommands and command not in _srv.get('modunlocked', [])) or command in _srv.get('modlocked', []):
 
                         if message.author.guild_permissions.manage_messages:
                             valid = True

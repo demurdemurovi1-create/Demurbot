@@ -29,6 +29,7 @@ async def input_trade(export, tradeData, message,actuallyinput = True):
     highestOvr = 0 #for making the news feed score
     dpids = []
     pids = [] #for the event
+    moves = [] #for -veto
     if actuallyinput:
         for tid, otherTid in tradeTeams:
             if tid is None or tid not in tradeData:
@@ -37,9 +38,21 @@ async def input_trade(export, tradeData, message,actuallyinput = True):
                 #move these assets to the other team
                 if a['type'] == 'draftPick': #draft pick
                     dpids.append(int(a['id']))
+                    try:
+                        import protections
+                        moves.append({'type': 'draftPick', 'id': int(a['id']), 'from': tid, 'to': otherTid,
+                                      'descrip': a.get('descrip', ''),
+                                      'protection': protections.get(message.guild.id, a['id'])})
+                    except Exception:
+                        moves.append({'type': 'draftPick', 'id': int(a['id']), 'from': tid, 'to': otherTid, 'descrip': a.get('descrip', '')})
                     for dp in picks:
                         if dp['dpid'] == int(a['id']):
                             dp['tid'] = otherTid
+                    try:
+                        import protections
+                        protections.save_from_trade(message.guild.id, export, a, otherTid)
+                    except Exception as e:
+                        print(f"pick protection not saved: {e}")
                 if a['type'] == 'player': #player
                     pids.append(int(a['id']))
                     for p in players:
@@ -59,11 +72,15 @@ async def input_trade(export, tradeData, message,actuallyinput = True):
                             except:
                                 p['transactions'] = []
                                 p['transactions'].append(transaction)
+                            tradedAwayValue = 0
                             for t in teams:
                                 if t['tid'] == tid:
                                     value = 1 / (1 + math.exp(-(30 * ((p['valueNoPot']/100) - 0.47))))
                                     if len(t['seasons']) > 0:
                                         t['seasons'][-1]['numPlayersTradedAway'] += value
+                                        tradedAwayValue = value
+                            moves.append({'type': 'player', 'id': int(a['id']), 'from': tid, 'to': otherTid,
+                                          'descrip': a.get('descrip', ''), 'tradedAwayValue': tradedAwayValue})
         #now we'll make the event
         newEvent = {
             "type": "trade",
@@ -187,5 +204,16 @@ async def input_trade(export, tradeData, message,actuallyinput = True):
 
     #update export
     if actuallyinput:
+        # remember the trade so mods can -veto it
+        try:
+            import time as _time
+            log = serversList[str(message.guild.id)].setdefault('tradelog', [])
+            log.append({'eid': newEvent['eid'], 'season': export['gameAttributes']['season'],
+                        'phase': export['gameAttributes']['phase'], 'time': _time.time(),
+                        'tids': [teamOne, teamTwo], 'moves': moves, 'text': text})
+            del log[:-50]
+        except Exception as e:
+            print(f"trade not logged for veto: {e}")
         await basics.save_db(export, data_path(f'exports/{message.guild.id}-export.json'))
+        await basics.save_db(serversList)
     return newEvent['eid']
